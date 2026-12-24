@@ -1,18 +1,30 @@
 import CloseIcon from '@mui/icons-material/Close';
 import Box from '@mui/material/Box';
+import Divider from '@mui/material/Divider';
 import Drawer from '@mui/material/Drawer';
+import FormControlLabel from '@mui/material/FormControlLabel';
 import IconButton from '@mui/material/IconButton';
 import Stack from '@mui/material/Stack';
+import Switch from '@mui/material/Switch';
 import Typography from '@mui/material/Typography';
 import { FirmwareUpload } from './FirmwareUpload';
 
 interface Props {
   open: boolean;
   onClose: () => void;
+  chargerOverrideOff: boolean;
+  overrideDisabled: boolean;
+  onOverrideChange: (overrideOff: boolean) => void;
 }
 
 // keepMounted preserves upload progress when the drawer is closed and reopened.
-export const MaintenanceDrawer = ({ open, onClose }: Props) => (
+export const MaintenanceDrawer = ({
+  open,
+  onClose,
+  chargerOverrideOff,
+  overrideDisabled,
+  onOverrideChange,
+}: Props) => (
   <Drawer anchor="right" open={open} onClose={onClose} keepMounted aria-labelledby="maintenance-title">
     <Box sx={{ width: { xs: '100vw', sm: 400 }, p: 3 }}>
       <Stack spacing={3}>
@@ -24,6 +36,28 @@ export const MaintenanceDrawer = ({ open, onClose }: Props) => (
             <CloseIcon />
           </IconButton>
         </Stack>
+
+        <Stack component="section" spacing={1}>
+          <Typography variant="subtitle1" component="h3" sx={{ fontWeight: 600 }}>
+            Charger override
+          </Typography>
+          <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+            Forces the charger relay off regardless of mode or selected battery. Persists across reboots.
+          </Typography>
+          <FormControlLabel
+            label="Keep charger off"
+            control={
+              <Switch
+                color="warning"
+                checked={chargerOverrideOff}
+                disabled={overrideDisabled}
+                onChange={(event) => onOverrideChange(event.target.checked)}
+              />
+            }
+          />
+        </Stack>
+
+        <Divider />
         <FirmwareUpload />
       </Stack>
     </Box>

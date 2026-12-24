@@ -11,9 +11,7 @@ Battery::Battery(const char *defaultName, VoltageMonitor &voltageMonitor,
       relayChannel_(relayChannel),
       voltage_(NAN),
       readingValid_(false),
-      lastReadingTimestamp_(0),
-      historyNext_(0),
-      historyCount_(0)
+      lastReadingTimestamp_(0)
 {
 }
 
@@ -30,12 +28,6 @@ bool Battery::updateReading()
     voltage_ = reading;
     readingValid_ = true;
     lastReadingTimestamp_ = millis();
-    history_[historyNext_] = reading;
-    historyNext_ = (historyNext_ + 1) % kBatteryHistorySamples;
-    if (historyCount_ < kBatteryHistorySamples)
-    {
-        ++historyCount_;
-    }
     return true;
 }
 
@@ -80,20 +72,4 @@ float Battery::voltage() const
 uint32_t Battery::lastReadingTimestamp() const
 {
     return lastReadingTimestamp_;
-}
-
-uint8_t Battery::historyCount() const
-{
-    return historyCount_;
-}
-
-float Battery::historyAt(uint8_t oldestFirstIndex) const
-{
-    if (oldestFirstIndex >= historyCount_)
-    {
-        return NAN;
-    }
-
-    const uint8_t oldestIndex = (historyNext_ + kBatteryHistorySamples - historyCount_) % kBatteryHistorySamples;
-    return history_[(oldestIndex + oldestFirstIndex) % kBatteryHistorySamples];
 }

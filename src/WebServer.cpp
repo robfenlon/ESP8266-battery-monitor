@@ -81,6 +81,32 @@ String WebServer::getBatteryConfigJson() const
     return json;
 }
 
+String WebServer::getRotationOrderJson() const
+{
+    String json = "[";
+    bool first = true;
+    const uint8_t currentIndex = relayController_.chargingBatteryIndex();
+    const uint8_t startOffset = currentIndex > 0 ? currentIndex - 1 : 0;
+
+    for (uint8_t step = 0; step < kBatteryCount; ++step)
+    {
+        const uint8_t i = (startOffset + step) % kBatteryCount;
+        if (!RelayController::isBatteryEligibleForAuto(batteries_[i]))
+        {
+            continue;
+        }
+        if (!first)
+        {
+            json += ",";
+        }
+        json += String(i + 1);
+        first = false;
+    }
+
+    json += "]";
+    return json;
+}
+
 String WebServer::getApplicationJson() const
 {
     String json = "{";
@@ -89,7 +115,11 @@ String WebServer::getApplicationJson() const
     json += "\"chargingBatteryIndex\":" + String(relayController_.chargingBatteryIndex()) + ",";
     json += "\"lastSwitchTimestamp\":" + String(relayController_.lastSwitchTimestamp()) + ",";
     json += "\"chargerEnabled\":" + String(relayController_.chargerEnabled() ? "true" : "false") + ",";
+    json += "\"chargerOverrideOff\":" + String(relayController_.chargerOverrideOff() ? "true" : "false") + ",";
     json += "\"chargerCooldownRemainingMs\":" + String(relayController_.chargerCooldownRemainingMs()) + ",";
+    json += "\"chargingMode\":\"" + String(relayController_.autoMode() ? "auto" : "manual") + "\",";
+    json += "\"nextRotationRemainingMs\":" + String(relayController_.nextRotationRemainingMs()) + ",";
+    json += "\"rotationOrder\":" + getRotationOrderJson() + ",";
     json += "\"relayReady\":" + String(relayController_.isReady() ? "true" : "false");
     json += "}";
     return json;
@@ -113,25 +143,7 @@ void WebServer::begin()
 #endif
 
     WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-    while (WiFi.status() != WL_CONNECTED)
-    {
-        delay(1000);
-        Serial.println("Connecting to WiFi..");
-    }
-
-    if (!MDNS.begin(WIFI_HOSTNAME))
-    {
-        Serial.println("Error setting up mDNS responder!");
-    }
-    else
-    {
-        MDNS.addService("http", "tcp", 80);
-        Serial.printf("mDNS ready: http://%s.local\n", WIFI_HOSTNAME);
-    }
-
     configTime(0, 0, "pool.ntp.org", "time.nist.gov");
-
-    Serial.println(WiFi.localIP());
 
     server_.on("/data", HTTP_GET, [this](AsyncWebServerRequest *request)
                { request->send(200, "application/json", getApplicationJson()); });
@@ -179,35 +191,37 @@ void WebServer::begin()
                        request->send(400, "text/plain", "Invalid battery index or relay selection failed.");
                        return;
                    }
+                   fileManager_.saveConfig("charge_battery_index", String(batteryIndex));
                    request->send(200, "text/plain", "Selected charging battery: " + String(batteryIndex)); });
 
-    server_.on("/charger", HTTP_POST, [this](AsyncWebServerRequest *request)
+    server_.on("/chargeMode", HTTP_POST, [this](AsyncWebServerRequest *request)
                {
-                   const AsyncWebParameter *stateParam = request->getParam("state");
-                   const String state = stateParam == nullptr ? String() : stateParam->value();
-                   if (state != "on" && state != "off")
+                   const AsyncWebParameter *modeParam = request->getParam("mode");
+                   const String mode = modeParam == nullptr ? String() : modeParam->value();
+                   if (mode != "auto" && mode != "manual")
                    {
-                       request->send(400, "text/plain", "State must be on or off.");
+                       request->send(400, "text/plain", "Mode must be auto or manual.");
                        return;
                    }
-                   const bool enabled = state == "on";
-                   if (enabled && isUpdatingFirmware())
+                   const bool autoMode = mode == "auto";
+                   relayController_.setAutoMode(autoMode);
+                   fileManager_.saveConfig("charge_mode", autoMode ? "auto" : "manual");
+                   fileManager_.saveConfig("rotation_elapsed_s", "0");
+                   request->send(200, "text/plain", autoMode ? "Automatic charging mode enabled." : "Manual charging mode enabled."); });
+
+    server_.on("/chargerOverride", HTTP_POST, [this](AsyncWebServerRequest *request)
+               {
+                   const AsyncWebParameter *offParam = request->getParam("off");
+                   const String value = offParam == nullptr ? String() : offParam->value();
+                   if (value != "true" && value != "false")
                    {
-                       request->send(409, "text/plain", "A firmware update is in progress.");
+                       request->send(400, "text/plain", "Parameter 'off' must be true or false.");
                        return;
                    }
-                   if (enabled && relayController_.isChargerCoolingDown())
-                   {
-                       const uint32_t remainingSeconds = (relayController_.chargerCooldownRemainingMs() + 999UL) / 1000UL;
-                       request->send(409, "text/plain", "Charger is cooling down (" + String(remainingSeconds) + " s remaining).");
-                       return;
-                   }
-                   if (!relayController_.setChargerEnabled(enabled))
-                   {
-                       request->send(409, "text/plain", "Select a battery and confirm MCP23017 availability before enabling the charger.");
-                       return;
-                   }
-                   request->send(200, "text/plain", enabled ? "Charger supply enabled." : "Charger supply disabled."); });
+                   const bool overrideOff = value == "true";
+                   relayController_.setChargerOverrideOff(overrideOff);
+                   fileManager_.saveConfig("charger_override_off", overrideOff ? "1" : "0");
+                   request->send(200, "text/plain", overrideOff ? "Charger override enabled (forced off)." : "Charger override cleared."); });
 
     server_.on("/chargeBattery", HTTP_GET, [this](AsyncWebServerRequest *request)
                { request->send(200, "text/plain", String(relayController_.chargingBatteryIndex())); });
@@ -292,7 +306,7 @@ void WebServer::begin()
                            return;
                        }
 
-                       if (relayController_.isReady() && !relayController_.setChargerEnabled(false))
+                       if (relayController_.isReady() && !relayController_.setChargerSuspended(true))
                        {
                            firmwareUploadError_ = "Could not turn the charger off, so the update was not started.";
                            return;
@@ -346,7 +360,26 @@ void WebServer::begin()
                        request->send(response); });
     }
 
+    // update() starts the server when WiFi connects.
+}
+
+void WebServer::startNetworkServices()
+{
+    Serial.print("WiFi connected: ");
+    Serial.println(WiFi.localIP());
+
+    if (!MDNS.begin(WIFI_HOSTNAME))
+    {
+        Serial.println("Error setting up mDNS responder!");
+    }
+    else
+    {
+        MDNS.addService("http", "tcp", 80);
+        Serial.printf("mDNS ready: http://%s.local\n", WIFI_HOSTNAME);
+    }
+
     server_.begin();
+    networkStarted_ = true;
 }
 
 bool WebServer::isUpdatingFirmware() const
@@ -357,6 +390,7 @@ bool WebServer::isUpdatingFirmware() const
 void WebServer::cancelFirmwareUpload()
 {
     Update.end(); // Discards an incomplete image; does nothing if no update is running.
+    relayController_.setChargerSuspended(false);
     firmwareUploadRequest_ = nullptr;
     firmwareUploadStarted_ = false;
     firmwareUploadError_ = "";
@@ -367,6 +401,15 @@ void WebServer::update()
     if (restartPending_ && millis() - restartRequestedMs_ >= kRestartDelayMs)
     {
         ESP.restart();
+    }
+
+    if (!networkStarted_)
+    {
+        if (WiFi.status() == WL_CONNECTED)
+        {
+            startNetworkServices();
+        }
+        return;
     }
 
 #if defined(ESP8266)

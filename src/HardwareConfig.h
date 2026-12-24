@@ -22,11 +22,14 @@ constexpr uint8_t kBatteryAdsChannel[kBatteryCount] = {0, 1, 2, 3, 2, 0, 1};
 // and GPA7 = charger supply.
 constexpr uint8_t kBatteryRelayChannel[kBatteryCount] = {0, 1, 2, 3, 4, 5, 6};
 constexpr uint8_t kChargerRelayChannel = 7;
-constexpr uint8_t kMcpRelayCount = 16;
 constexpr uint8_t kMcpAddress = 0x20;
 constexpr bool kRelayActiveLow = true;
 constexpr uint32_t kRelayBreakBeforeMakeMs = 250;
 constexpr uint32_t kChargerCooldownMs = 30000UL;
+constexpr uint32_t kChargeRotationIntervalMs = 12UL * 60UL * 60UL * 1000UL;
+constexpr float kAutoRotateMinVoltage = 6.0f;
+// Automatic mode leaves a battery that has been disconnected for this long.
+constexpr uint32_t kAutoDisconnectDelayMs = 30000UL;
 
 // Calibration measured in the BMS Arduino Test project.
 constexpr float kAdcLowVoltage = 1.515f;
@@ -40,5 +43,3 @@ constexpr float kBatteryCalibration[kAdsCount][4] = {
 	{0.972763f, 0.978474f, 0.978474f, 0.986193f}, // ADS 0x48, CH0-CH3
 	{0.980392f, 0.963391f, 0.970874f, 0.980392f}  // ADS 0x49, CH0-CH3
 };
-
-constexpr uint8_t kBatteryHistorySamples = 24;

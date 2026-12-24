@@ -1,5 +1,6 @@
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import Alert from '@mui/material/Alert';
+import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import LinearProgress from '@mui/material/LinearProgress';
 import Stack from '@mui/material/Stack';
@@ -11,6 +12,15 @@ type UploadState =
   | { step: 'idle' }
   | { step: 'uploading'; percent: number }
   | { step: 'done'; severity: 'success' | 'error'; message: string };
+
+const Code = ({ children }: { children: string }) => (
+  <Box
+    component="code"
+    sx={{ px: 1.5, py: 1, borderRadius: 1, bgcolor: 'action.hover', fontFamily: 'monospace', overflowWrap: 'anywhere' }}
+  >
+    {children}
+  </Box>
+);
 
 export const FirmwareUpload = () => {
   const fileInput = useRef<HTMLInputElement>(null);
@@ -55,6 +65,15 @@ export const FirmwareUpload = () => {
         Choose a firmware .bin file, which also contains this web page. The charger turns off first, and the
         monitor restarts after a successful update.
       </Typography>
+      <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+        To build the file, run this command in the project folder. It needs PlatformIO and Node.js, and builds the
+        web page and the firmware together:
+      </Typography>
+      <Code>pio run</Code>
+      <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+        Then choose this file from the project folder:
+      </Typography>
+      <Code>.pio/build/d1_r1/firmware.bin</Code>
 
       <input
         ref={fileInput}

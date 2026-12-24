@@ -28,12 +28,12 @@ FileManager fileManager;
 WebServer webServer(relayController, batteries, fileManager);
 
 constexpr uint32_t kSampleIntervalMs = 15UL * 60UL * 1000UL;
-constexpr uint32_t kChargeRotationIntervalMs = 12UL * 60UL * 60UL * 1000UL;
 constexpr uint32_t kAdcCaptureIntervalMs = 1000UL;
+constexpr time_t kEarliestValidTime = 1704067200; // 2024-01-01
 
 unsigned long lastSampleTimestamp = 0;
-unsigned long lastChargeRotationTimestamp = 0;
 unsigned long lastAdcCaptureTimestamp = 0;
+uint8_t lastSavedBatteryIndex = 0;
 
 void captureBatteryReadings()
 {
@@ -42,6 +42,12 @@ void captureBatteryReadings()
         Battery &battery = batteries[i];
         battery.updateReading();
     }
+}
+
+// Lets the 12-hour automatic period continue after a reboot.
+void saveRotationElapsed()
+{
+    fileManager.saveConfig("rotation_elapsed_s", String(relayController.rotationElapsedMs() / 1000UL));
 }
 
 void setup()
@@ -69,18 +75,40 @@ void setup()
         }
     }
 
-    // All relays stay off at boot. A battery path must be selected explicitly.
+    // Restore persisted charging state (override first so the charger stays off if overridden).
+    const bool savedOverrideOff = fileManager.readConfig("charger_override_off") == "1";
+    relayController.setChargerOverrideOff(savedOverrideOff);
+
+    const int savedBatteryIndex = fileManager.readConfig("charge_battery_index").toInt();
+    if (savedBatteryIndex >= 1 && savedBatteryIndex <= kBatteryCount)
+    {
+        relayController.selectChargingBatteryIndex(static_cast<uint8_t>(savedBatteryIndex));
+    }
+
+    const bool savedAutoMode = fileManager.readConfig("charge_mode") == "auto";
+    relayController.setAutoMode(savedAutoMode);
+    const long savedRotationSeconds = fileManager.readConfig("rotation_elapsed_s").toInt();
+    relayController.restoreRotationElapsed(static_cast<uint32_t>(constrain(savedRotationSeconds, 0L, 24L * 60L * 60L)) * 1000UL);
+    lastSavedBatteryIndex = relayController.chargingBatteryIndex();
+
     webServer.begin();
 
     lastSampleTimestamp = millis();
     lastAdcCaptureTimestamp = millis();
-    lastChargeRotationTimestamp = millis();
 }
 
 void loop()
 {
-    relayController.update();
+    relayController.update(batteries);
     webServer.update();
+
+    const uint8_t currentBatteryIndex = relayController.chargingBatteryIndex();
+    if (currentBatteryIndex != lastSavedBatteryIndex)
+    {
+        lastSavedBatteryIndex = currentBatteryIndex;
+        fileManager.saveConfig("charge_battery_index", String(currentBatteryIndex));
+        saveRotationElapsed();
+    }
 
     const unsigned long now = millis();
 
@@ -93,6 +121,17 @@ void loop()
     if (now - lastSampleTimestamp >= kSampleIntervalMs)
     {
         lastSampleTimestamp = now;
+        if (relayController.autoMode())
+        {
+            saveRotationElapsed();
+        }
+
+        // Without WiFi at startup, the clock is not set, so readings would get a wrong time.
+        if (time(nullptr) < kEarliestValidTime)
+        {
+            Serial.println("Clock not set; voltage history not saved");
+            return;
+        }
 
         FileManager::BatteryLog log;
         log.timestamp = static_cast<uint32_t>(time(nullptr));
@@ -101,32 +140,5 @@ void loop()
             log.voltage[i] = batteries[i].hasValidReading() ? batteries[i].voltage() : NAN;
         }
         fileManager.appendVoltageHistory(log);
-    }
-
-    if (now - lastChargeRotationTimestamp >= kChargeRotationIntervalMs)
-    {
-        lastChargeRotationTimestamp = now;
-        const uint8_t currentIndex = relayController.chargingBatteryIndex();
-        bool selectedNextBattery = false;
-
-        for (uint8_t offset = 1; currentIndex > 0 && offset <= kBatteryCount; ++offset)
-        {
-            const uint8_t candidateIndex = ((currentIndex + offset - 1) % kBatteryCount) + 1;
-            const Battery &candidate = batteries[candidateIndex - 1];
-            if (candidateIndex != currentIndex && candidate.hasValidReading() && candidate.voltage() >= 6.0f)
-            {
-                selectedNextBattery = relayController.selectChargingBatteryIndex(candidateIndex);
-                if (selectedNextBattery)
-                {
-                    Serial.printf("Selected battery %u for charging path; charger supply remains unchanged.\n", candidateIndex);
-                }
-                break;
-            }
-        }
-
-        if (!selectedNextBattery)
-        {
-            Serial.println("No other battery with a valid reading above 6V is available for rotation.");
-        }
     }
 }

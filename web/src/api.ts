@@ -1,3 +1,5 @@
+export type ChargingMode = 'auto' | 'manual';
+
 /** Response of GET /data. See WebServer::getApplicationJson in the firmware. */
 export interface DeviceData {
   /** One entry per battery; null when there is no valid reading. */
@@ -8,8 +10,15 @@ export interface DeviceData {
   /** Milliseconds since device boot; 0 when no switch has happened. */
   lastSwitchTimestamp: number;
   chargerEnabled: boolean;
+  /** True when the Maintenance "charger off" override is active. */
+  chargerOverrideOff: boolean;
   /** Milliseconds until the charger may be turned on after a battery switch. */
   chargerCooldownRemainingMs: number;
+  chargingMode: ChargingMode;
+  /** Milliseconds until the next automatic battery switch (0 in manual mode). */
+  nextRotationRemainingMs: number;
+  /** 1-based battery indices in automatic rotation order, starting with the current battery. */
+  rotationOrder: number[];
   relayReady: boolean;
 }
 
@@ -31,9 +40,14 @@ const post = async (endpoint: string): Promise<string> => {
   return text;
 };
 
-export const setCharger = (enabled: boolean) => post(`/charger?state=${enabled ? 'on' : 'off'}`);
+export const setChargingMode = (mode: ChargingMode) => post(`/chargeMode?mode=${mode}`);
+
+export const setChargerOverrideOff = (off: boolean) => post(`/chargerOverride?off=${off}`);
 
 export const selectChargingBattery = (index: number) => post(`/chargeBattery?index=${index}`);
+
+export const renameBattery = (index: number, name: string) =>
+  post(`/batteryName?index=${index}&name=${encodeURIComponent(name)}`);
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 

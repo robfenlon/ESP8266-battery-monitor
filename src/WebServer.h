@@ -17,6 +17,7 @@ class WebServer
 public:
     WebServer(RelayController &relayController, Battery *batteries, FileManager &fileManager);
 
+    // Starts connecting to WiFi, without waiting for it.
     void begin();
     void update();
 
@@ -30,15 +31,19 @@ private:
     bool firmwareUploadSucceeded_ = false;
     String firmwareUploadError_;
 
+    bool networkStarted_ = false;
+
     static constexpr uint32_t kRestartDelayMs = 1000;
     bool restartPending_ = false;
     uint32_t restartRequestedMs_ = 0;
 
+    void startNetworkServices();
     bool isUpdatingFirmware() const;
     void cancelFirmwareUpload();
 
     String getBatteryConfigJson() const;
     String getVoltagesJson() const;
+    String getRotationOrderJson() const;
     String getApplicationJson() const;
 };
 

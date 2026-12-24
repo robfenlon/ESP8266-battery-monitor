@@ -1,4 +1,23 @@
 #include "RelayController.h"
+#include "Battery.h"
+
+namespace
+{
+constexpr uint16_t relayMask(uint8_t channel)
+{
+    return static_cast<uint16_t>(1u << channel);
+}
+
+uint16_t allBatteryRelaysMask()
+{
+    uint16_t mask = 0;
+    for (uint8_t channel : kBatteryRelayChannel)
+    {
+        mask |= relayMask(channel);
+    }
+    return mask;
+}
+}
 
 RelayController::RelayController()
     : wire_(&Wire),
@@ -8,18 +27,94 @@ RelayController::RelayController()
       lastSwitchTimestamp_(0),
       chargerEnabled_(false),
       chargerCooldownActive_(false),
-      chargerCooldownStartMs_(0)
+      chargerCooldownStartMs_(0),
+      autoMode_(false),
+      lastRotationMs_(0),
+      lastConnectedMs_(0),
+      chargerSuspended_(false),
+      chargerOverrideOff_(false),
+      batteryRelayPending_(false),
+      batteryRelaysOpenedMs_(0)
 {
 }
 
-void RelayController::update()
+bool RelayController::isBatteryEligibleForAuto(const Battery &battery)
+{
+    return battery.hasValidReading() && battery.voltage() >= kAutoRotateMinVoltage;
+}
+
+void RelayController::update(const Battery *batteries)
 {
     if (chargerCooldownActive_ && millis() - chargerCooldownStartMs_ >= kChargerCooldownMs)
     {
         chargerCooldownActive_ = false;
     }
+
+    if (!initialized_)
+    {
+        return;
+    }
+
+    // A failed relay write leaves the state unchanged, so it is retried on the next call.
+    if (batteryRelayPending_ && millis() - batteryRelaysOpenedMs_ >= kRelayBreakBeforeMakeMs)
+    {
+        batteryRelayPending_ = !setRelays(relayMask(kBatteryRelayChannel[chargingBatteryIndex_ - 1]), true);
+    }
+
+    if (shouldCharge() != chargerEnabled_)
+    {
+        setRelays(relayMask(kChargerRelayChannel), shouldCharge());
+    }
+
+    if (autoMode_)
+    {
+        updateAutoMode(batteries);
+    }
 }
 
+void RelayController::updateAutoMode(const Battery *batteries)
+{
+    const bool batterySelected = chargingBatteryIndex_ > 0;
+    if (batterySelected && isBatteryEligibleForAuto(batteries[chargingBatteryIndex_ - 1]))
+    {
+        lastConnectedMs_ = millis();
+    }
+
+    const bool rotationDue = rotationElapsedMs() >= kChargeRotationIntervalMs;
+    const bool disconnected = millis() - lastConnectedMs_ >= kAutoDisconnectDelayMs;
+    if (batterySelected && !rotationDue && !disconnected)
+    {
+        return;
+    }
+
+    const uint8_t nextIndex = nextConnectedBatteryIndex(batteries);
+    if (nextIndex > 0)
+    {
+        if (selectChargingBatteryIndex(nextIndex))
+        {
+            Serial.printf("Auto mode switched to battery %u.\n", nextIndex);
+        }
+    }
+    else if (rotationDue)
+    {
+        lastRotationMs_ = millis();
+        Serial.println("Auto mode: no other connected battery to switch to.");
+    }
+}
+
+// Returns the next connected battery after the current one, or 0 if there is no other.
+uint8_t RelayController::nextConnectedBatteryIndex(const Battery *batteries) const
+{
+    for (uint8_t offset = 0; offset < kBatteryCount; ++offset)
+    {
+        const uint8_t index = (chargingBatteryIndex_ + offset) % kBatteryCount + 1;
+        if (index != chargingBatteryIndex_ && isBatteryEligibleForAuto(batteries[index - 1]))
+        {
+            return index;
+        }
+    }
+    return 0;
+}
 bool RelayController::begin(TwoWire &wire)
 {
     wire_ = &wire;
@@ -36,6 +131,8 @@ bool RelayController::begin(TwoWire &wire)
     }
 
     initialized_ = true;
+    // The charger may have been on, or cooling down, just before a reboot.
+    startCooldown();
     Serial.println("MCP23017 ready");
     return true;
 }
@@ -48,41 +145,38 @@ bool RelayController::writeRegister(uint8_t reg, uint8_t value)
     return wire_->endTransmission() == 0;
 }
 
-bool RelayController::writeOutputs()
+bool RelayController::writeOutputs(uint16_t state)
 {
-    return writeRegister(kOLATA, static_cast<uint8_t>(outputState_ & 0xFF)) &&
-           writeRegister(kOLATB, static_cast<uint8_t>(outputState_ >> 8));
+    return writeRegister(kOLATA, static_cast<uint8_t>(state & 0xFF)) &&
+           writeRegister(kOLATB, static_cast<uint8_t>(state >> 8));
 }
 
-bool RelayController::setAllOff()
+bool RelayController::setRelays(uint16_t channelMask, bool enabled)
 {
     if (!initialized_)
     {
         return false;
     }
 
-    outputState_ = kRelayActiveLow ? 0xFFFF : 0x0000;
-    chargerEnabled_ = false;
-    chargingBatteryIndex_ = 0;
-    lastSwitchTimestamp_ = millis();
-    return writeOutputs();
-}
-
-bool RelayController::setRelay(uint8_t channel, bool enabled)
-{
-    if (!initialized_ || channel >= kMcpRelayCount)
+    const bool outputHigh = enabled ? !kRelayActiveLow : kRelayActiveLow;
+    const uint16_t newState = outputHigh ? (outputState_ | channelMask) : (outputState_ & ~channelMask);
+    if (!writeOutputs(newState))
     {
         return false;
     }
 
-    const uint16_t mask = static_cast<uint16_t>(1u << channel);
-    const bool outputHigh = enabled ? !kRelayActiveLow : kRelayActiveLow;
-    outputState_ = outputHigh ? (outputState_ | mask) : (outputState_ & ~mask);
-    if (channel == kChargerRelayChannel)
+    outputState_ = newState;
+    if (channelMask & relayMask(kChargerRelayChannel))
     {
         chargerEnabled_ = enabled;
     }
-    return writeOutputs();
+    return true;
+}
+
+bool RelayController::shouldCharge() const
+{
+    return chargingBatteryIndex_ > 0 && !batteryRelayPending_ && !isChargerCoolingDown() &&
+           !chargerSuspended_ && !chargerOverrideOff_;
 }
 
 bool RelayController::selectChargingBatteryIndex(uint8_t batteryIndex)
@@ -92,49 +186,55 @@ bool RelayController::selectChargingBatteryIndex(uint8_t batteryIndex)
         return false;
     }
 
-    update();
-    const bool startCooldown = !chargerCooldownActive_ && (chargerEnabled_ || chargingBatteryIndex_ != 0);
-
-    if (!setChargerEnabled(false))
+    // The charger must be off before any battery relay moves.
+    if (!setRelays(relayMask(kChargerRelayChannel), false) || !setRelays(allBatteryRelaysMask(), false))
     {
         return false;
     }
 
-    if (startCooldown)
+    if (chargingBatteryIndex_ != 0 && !isChargerCoolingDown())
     {
-        chargerCooldownActive_ = true;
-        chargerCooldownStartMs_ = millis();
-    }
-
-    for (uint8_t i = 0; i < kBatteryCount; ++i)
-    {
-        if (!setRelay(kBatteryRelayChannel[i], false))
-        {
-            setAllOff();
-            return false;
-        }
-    }
-
-    delay(kRelayBreakBeforeMakeMs);
-    if (batteryIndex > 0 && !setRelay(kBatteryRelayChannel[batteryIndex - 1], true))
-    {
-        setAllOff();
-        return false;
+        startCooldown();
     }
 
     chargingBatteryIndex_ = batteryIndex;
+    batteryRelayPending_ = batteryIndex > 0;
+    batteryRelaysOpenedMs_ = millis();
     lastSwitchTimestamp_ = millis();
+    lastRotationMs_ = millis();
+    lastConnectedMs_ = millis();
     return true;
 }
 
-bool RelayController::setChargerEnabled(bool enabled)
+void RelayController::startCooldown()
 {
-    update();
-    if (enabled && (chargingBatteryIndex_ == 0 || chargerCooldownActive_))
+    chargerCooldownActive_ = true;
+    chargerCooldownStartMs_ = millis();
+}
+
+bool RelayController::setChargerSuspended(bool suspended)
+{
+    chargerSuspended_ = suspended;
+    if (suspended && initialized_)
     {
-        return false;
+        return setRelays(relayMask(kChargerRelayChannel), false);
     }
-    return setRelay(kChargerRelayChannel, enabled);
+    return true;
+}
+
+bool RelayController::chargerOverrideOff() const
+{
+    return chargerOverrideOff_;
+}
+
+bool RelayController::setChargerOverrideOff(bool overrideOff)
+{
+    chargerOverrideOff_ = overrideOff;
+    if (initialized_)
+    {
+        return setRelays(relayMask(kChargerRelayChannel), shouldCharge());
+    }
+    return true;
 }
 
 bool RelayController::isReady() const
@@ -171,4 +271,32 @@ uint32_t RelayController::chargerCooldownRemainingMs() const
 
     const uint32_t elapsed = millis() - chargerCooldownStartMs_;
     return elapsed >= kChargerCooldownMs ? 0 : kChargerCooldownMs - elapsed;
+}
+
+bool RelayController::autoMode() const
+{
+    return autoMode_;
+}
+
+void RelayController::setAutoMode(bool enabled)
+{
+    autoMode_ = enabled;
+    lastRotationMs_ = millis();
+    lastConnectedMs_ = millis();
+}
+
+uint32_t RelayController::rotationElapsedMs() const
+{
+    return millis() - lastRotationMs_;
+}
+
+void RelayController::restoreRotationElapsed(uint32_t elapsedMs)
+{
+    lastRotationMs_ = millis() - min(elapsedMs, kChargeRotationIntervalMs);
+}
+
+uint32_t RelayController::nextRotationRemainingMs() const
+{
+    const uint32_t elapsed = rotationElapsedMs();
+    return !autoMode_ || elapsed >= kChargeRotationIntervalMs ? 0 : kChargeRotationIntervalMs - elapsed;
 }

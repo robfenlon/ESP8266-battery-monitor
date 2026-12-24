@@ -26,6 +26,18 @@ bool isLittleFsPartitionBlank()
     return false;
 #endif
 }
+
+// Returns the position of the line "key=...", or -1.
+int findConfigLine(const String &config, const String &key)
+{
+    const String prefix = key + "=";
+    if (config.startsWith(prefix))
+    {
+        return 0;
+    }
+    const int lineBreakIndex = config.indexOf("\n" + prefix);
+    return lineBreakIndex < 0 ? -1 : lineBreakIndex + 1;
+}
 }
 
 FileManager::FileManager()
@@ -101,7 +113,25 @@ bool FileManager::appendVoltageHistory(const BatteryLog &log)
     {
         return true;
     }
-    return writeFile(kHistoryPath, sampleRows, true);
+    return rotateHistoryIfFull(sampleRows.length()) && writeFile(kHistoryPath, sampleRows, true);
+}
+
+bool FileManager::rotateHistoryIfFull(size_t bytesToAdd) const
+{
+    File file = LittleFS.open(kHistoryPath, "r");
+    const size_t currentSize = file ? file.size() : 0;
+    file.close();
+
+    if (currentSize + bytesToAdd > kMaxHistoryFileBytes)
+    {
+        // Replaces the previous old file.
+        if (!LittleFS.rename(kHistoryPath, kOldHistoryPath))
+        {
+            Serial.println("Failed to rotate the voltage history");
+            return false;
+        }
+    }
+    return ensureHistoryFile();
 }
 
 bool FileManager::saveConfig(const String &key, const String &value)
@@ -120,19 +150,25 @@ bool FileManager::saveConfig(const String &key, const String &value)
     }
 
     const String keyLine = trimmedKey + "=" + trimmedValue;
-    const int keyIndex = config.indexOf(trimmedKey + "=");
-    if (keyIndex >= 0)
+    const int lineIndex = findConfigLine(config, trimmedKey);
+    if (lineIndex >= 0)
     {
-        const int lineBreakIndex = config.indexOf("\n", keyIndex);
+        const int lineBreakIndex = config.indexOf("\n", lineIndex);
         const int endIndex = lineBreakIndex >= 0 ? lineBreakIndex : config.length();
-        config.remove(keyIndex, endIndex - keyIndex);
+        if (config.substring(lineIndex, endIndex) == keyLine)
+        {
+            return true; // Unchanged, so spare the flash.
+        }
+        config = config.substring(0, lineIndex) + keyLine + config.substring(endIndex);
     }
-
-    if (config.length() > 0 && !config.endsWith("\n"))
+    else
     {
-        config += "\n";
+        if (config.length() > 0 && !config.endsWith("\n"))
+        {
+            config += "\n";
+        }
+        config += keyLine + "\n";
     }
-    config += keyLine + "\n";
     return writeFile(kConfigPath, config, false);
 }
 
@@ -144,14 +180,14 @@ String FileManager::readConfig(const String &key) const
     }
 
     const String config = readFile(kConfigPath);
-    const String searchKey = trim(key) + "=";
-    int index = config.indexOf(searchKey);
+    const String trimmedKey = trim(key);
+    int index = findConfigLine(config, trimmedKey);
     if (index < 0)
     {
         return String();
     }
 
-    index += searchKey.length();
+    index += trimmedKey.length() + 1;
     int endIndex = config.indexOf("\n", index);
     if (endIndex < 0)
     {

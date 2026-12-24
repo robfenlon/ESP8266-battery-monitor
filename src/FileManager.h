@@ -9,7 +9,12 @@ class FileManager
 public:
     static constexpr const char *kConfigPath = "/config.txt";
     static constexpr const char *kHistoryPath = "/battery_voltage_history.csv";
+    static constexpr const char *kOldHistoryPath = "/battery_voltage_history.1.csv";
     static constexpr const char *kBatteryConfigPath = "/battery_config.json";
+
+    // Two files of this size fit in the 1000 KB partition, with room for the settings.
+    // Each holds about a month of samples for 7 batteries, every 15 minutes.
+    static constexpr size_t kMaxHistoryFileBytes = 384UL * 1024UL;
 
     struct BatteryLog
     {
@@ -37,6 +42,7 @@ private:
     String readFile(const String &path) const;
     bool ensureConfigFile() const;
     bool ensureHistoryFile() const;
+    bool rotateHistoryIfFull(size_t bytesToAdd) const;
     bool ensureBatteryConfigFile() const;
     String trim(const String &value) const;
     uint32_t currentTimestampSeconds() const;

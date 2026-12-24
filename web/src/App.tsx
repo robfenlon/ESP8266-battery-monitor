@@ -9,8 +9,15 @@ import Stack from '@mui/material/Stack';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
-import { errorMessage, selectChargingBattery, setCharger } from './api';
-import { batteryName } from './battery';
+import {
+  errorMessage,
+  renameBattery,
+  selectChargingBattery,
+  setChargerOverrideOff,
+  setChargingMode,
+  type ChargingMode,
+} from './api';
+import { batteryName, nextBatteryIndex } from './battery';
 import { BatteryCard } from './components/BatteryCard';
 import { ChargerPanel } from './components/ChargerPanel';
 import { MaintenanceDrawer } from './components/MaintenanceDrawer';
@@ -21,47 +28,52 @@ export const App = () => {
   const { data, updatedAt, failed, refresh } = useDeviceData();
   const { confirm, notify } = useFeedback();
   const [maintenanceOpen, setMaintenanceOpen] = useState(false);
-  /** The relay command in progress: the charger, or a 1-based battery index. */
-  const [pending, setPending] = useState<'charger' | number | null>(null);
+  /** The relay command in progress: mode/override change, or a 1-based battery index. */
+  const [pending, setPending] = useState<'mode' | 'override' | number | null>(null);
 
   const controlsDisabled = failed || !data?.relayReady || pending !== null;
+  const renameDisabled = failed || pending !== null;
 
   const runCommand = async (
-    target: 'charger' | number,
+    target: 'mode' | 'override' | number,
     command: () => Promise<unknown>,
     successText: string,
     failureText: string,
   ) => {
     setPending(target);
+    let succeeded = false;
     try {
       await command();
       notify('success', successText);
+      succeeded = true;
     } catch (error) {
       notify('error', `${failureText}: ${errorMessage(error)}`);
     }
     await refresh();
     setPending(null);
+    return succeeded;
   };
 
-  const handleChargerChange = async (enabled: boolean) => {
-    if (
-      enabled &&
-      !(await confirm({
-        title: 'Turn on the charger?',
-        message: 'This enables the mains supply. Check the selected battery and make sure the hardware is mains-rated.',
-        confirmText: 'Turn on',
-        color: 'warning',
-      }))
-    ) {
-      return;
-    }
+  const handleModeChange = async (mode: ChargingMode) => {
     await runCommand(
-      'charger',
-      () => setCharger(enabled),
-      enabled ? 'Charger turned on' : 'Charger turned off',
-      'Charger command failed',
+      'mode',
+      () => setChargingMode(mode),
+      mode === 'auto' ? 'Automatic mode enabled' : 'Manual mode enabled',
+      'Mode change failed',
     );
   };
+
+  const handleOverrideChange = async (overrideOff: boolean) => {
+    await runCommand(
+      'override',
+      () => setChargerOverrideOff(overrideOff),
+      overrideOff ? 'Charger forced off' : 'Charger override cleared',
+      'Override update failed',
+    );
+  };
+
+  const handleRename = async (index: number, name: string) =>
+    runCommand(index, () => renameBattery(index, name), `Renamed to "${name}"`, 'Battery rename failed');
 
   const handleBatterySelect = async (index: number, name: string) => {
     const coolingDown = (data?.chargerCooldownRemainingMs ?? 0) > 0;
@@ -69,7 +81,9 @@ export const App = () => {
       title: `Switch to ${name}?`,
       message: coolingDown
         ? 'The charger is already cooling down. Switching batteries will not restart the cooldown.'
-        : 'The charger turns off for a 30-second cooldown before it can be turned on again.',
+        : data?.chargingBatteryIndex === 0
+          ? 'No battery is selected yet, so there is no cooldown.'
+          : 'The charger turns off for a 30-second cooldown, then resumes automatically.',
       confirmText: 'Switch battery',
     });
     if (!confirmed) return;
@@ -115,6 +129,18 @@ export const App = () => {
         {!failed && data && !data.relayReady && (
           <Alert severity="warning">Relay outputs are unavailable, so charging controls are disabled.</Alert>
         )}
+        {!failed && data?.chargerOverrideOff && (
+          <Alert
+            severity="warning"
+            action={
+              <Button color="inherit" size="small" onClick={() => setMaintenanceOpen(true)}>
+                Maintenance
+              </Button>
+            }
+          >
+            Charger off override is active. Charging will remain off until cleared.
+          </Alert>
+        )}
 
         {data && (
           <>
@@ -122,7 +148,7 @@ export const App = () => {
               data={data}
               statusKnown={!failed}
               disabled={controlsDisabled}
-              onChange={handleChargerChange}
+              onModeChange={handleModeChange}
             />
             <Box
               component="section"
@@ -137,6 +163,7 @@ export const App = () => {
               {data.voltages.map((voltage, position) => {
                 const index = position + 1;
                 const name = batteryName(data, position);
+                const nextUp = data.chargingMode === 'auto' && nextBatteryIndex(data) === index;
                 return (
                   <BatteryCard
                     key={index}
@@ -144,9 +171,12 @@ export const App = () => {
                     voltage={voltage}
                     selected={data.chargingBatteryIndex === index}
                     charging={data.chargingBatteryIndex === index && data.chargerEnabled}
+                    nextUp={nextUp}
                     disabled={controlsDisabled}
+                    renameDisabled={renameDisabled}
                     loading={pending === index}
                     onSelect={() => handleBatterySelect(index, name)}
+                    onRename={(newName) => handleRename(index, newName)}
                   />
                 );
               })}
@@ -161,7 +191,13 @@ export const App = () => {
         )}
       </Stack>
 
-      <MaintenanceDrawer open={maintenanceOpen} onClose={() => setMaintenanceOpen(false)} />
+      <MaintenanceDrawer
+        open={maintenanceOpen}
+        onClose={() => setMaintenanceOpen(false)}
+        chargerOverrideOff={data?.chargerOverrideOff ?? false}
+        overrideDisabled={controlsDisabled}
+        onOverrideChange={handleOverrideChange}
+      />
     </Container>
   );
 };

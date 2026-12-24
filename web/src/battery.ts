@@ -35,3 +35,7 @@ export const formatDuration = (milliseconds: number) => {
   if (minutes > 0) return `${minutes} min ${seconds % 60} s`;
   return `${seconds} s`;
 };
+
+/** The battery that automatic mode switches to next (1-based), if there is another connected one. */
+export const nextBatteryIndex = (data: DeviceData) =>
+  data.rotationOrder?.find((index) => index !== data.chargingBatteryIndex);

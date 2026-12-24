@@ -20,8 +20,6 @@ public:
     bool hasValidReading() const;
     float voltage() const;
     uint32_t lastReadingTimestamp() const;
-    uint8_t historyCount() const;
-    float historyAt(uint8_t oldestFirstIndex) const;
 
 private:
     VoltageMonitor &voltageMonitor_;
@@ -32,7 +30,4 @@ private:
     float voltage_;
     bool readingValid_;
     uint32_t lastReadingTimestamp_;
-    float history_[kBatteryHistorySamples];
-    uint8_t historyNext_;
-    uint8_t historyCount_;
 };

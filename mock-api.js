@@ -17,25 +17,66 @@ const mockBatteries = [
 ];
 
 const COOLDOWN_MS = 30_000;
+const DISCONNECT_DELAY_MS = 30_000;
+const ROTATION_INTERVAL_MS = 12 * 60 * 60 * 1000;
 
 let chargingBatteryIndex = 0;
 let lastSwitchTimestamp = 0;
-let chargerEnabled = false;
+let chargerOverrideOff = false;
 let cooldownEndsAt = 0;
+let chargingMode = 'manual';
+let lastRotationAt = Date.now();
 
 const cooldownRemainingMs = () => Math.max(0, cooldownEndsAt - Date.now());
+const nextRotationRemainingMs = () =>
+  chargingMode === 'auto' ? Math.max(0, lastRotationAt + ROTATION_INTERVAL_MS - Date.now()) : 0;
+
+const getRotationOrder = () => {
+  const start = chargingBatteryIndex > 0 ? chargingBatteryIndex - 1 : 0;
+  const order = [];
+  for (let step = 0; step < mockBatteries.length; step++) {
+    const i = (start + step) % mockBatteries.length;
+    const v = mockBatteries[i].voltage;
+    if (v !== null && v >= 6.0) order.push(i + 1);
+  }
+  return order;
+};
+
+const selectBattery = (index) => {
+  if (cooldownRemainingMs() === 0 && chargingBatteryIndex !== 0) cooldownEndsAt = Date.now() + COOLDOWN_MS;
+  chargingBatteryIndex = index;
+  lastSwitchTimestamp = Date.now() - bootTime;
+  lastRotationAt = Date.now();
+};
+
+// Simpler than RelayController::updateAutoMode: mock batteries never change, so only a
+// battery that was disconnected when it was selected needs to be left.
+const updateAutoMode = () => {
+  if (chargingMode !== 'auto') return;
+  const order = getRotationOrder();
+  const next = order.find((index) => index !== chargingBatteryIndex);
+  const disconnected = !order.includes(chargingBatteryIndex) && Date.now() - lastRotationAt >= DISCONNECT_DELAY_MS;
+  const rotationDue = Date.now() - lastRotationAt >= ROTATION_INTERVAL_MS;
+  if (next && (chargingBatteryIndex === 0 || disconnected || rotationDue)) selectBattery(next);
+};
 
 // Adds a little noise, as a real sensor would.
 const generateMockVoltages = () => mockBatteries.map(({ voltage }) =>
   voltage === null ? null : Number((voltage + Math.random() * 0.1 - 0.05).toFixed(3)));
+
+const isChargerEnabled = () => !chargerOverrideOff && chargingBatteryIndex > 0 && cooldownRemainingMs() === 0;
 
 const getMockApplicationJson = () => ({
   voltages: generateMockVoltages(),
   batteryConfig: mockBatteries.map(({ name }) => name),
   chargingBatteryIndex,
   lastSwitchTimestamp,
-  chargerEnabled,
+  chargerEnabled: isChargerEnabled(),
+  chargerOverrideOff,
   chargerCooldownRemainingMs: cooldownRemainingMs(),
+  chargingMode,
+  nextRotationRemainingMs: nextRotationRemainingMs(),
+  rotationOrder: getRotationOrder(),
   relayReady: true
 });
 
@@ -51,9 +92,28 @@ const sendText = (res, status, text) => {
 };
 
 const routes = {
-  'GET /data': (req, res) => sendJson(res, getMockApplicationJson()),
+  'GET /data': (req, res) => {
+    updateAutoMode();
+    sendJson(res, getMockApplicationJson());
+  },
   'GET /batteryVoltages': (req, res) => sendJson(res, generateMockVoltages()),
   'GET /chargeBattery': (req, res) => sendText(res, 200, String(chargingBatteryIndex)),
+
+  'POST /batteryName': (req, res, params) => {
+    const index = Number(params.get('index'));
+    const name = (params.get('name') ?? '')
+      .trim()
+      .replaceAll('"', "'")
+      .replaceAll('\\', '/')
+      .replaceAll('\n', ' ')
+      .replaceAll('\r', ' ');
+    if (!Number.isInteger(index) || index < 1 || index > mockBatteries.length || name.length === 0 || name.length > 32) {
+      sendText(res, 400, 'Battery index or name is invalid.');
+      return;
+    }
+    mockBatteries[index - 1].name = name;
+    sendText(res, 200, 'Battery name saved.');
+  },
 
   'POST /chargeBattery': (req, res, params) => {
     const index = Number(params.get('index'));
@@ -61,33 +121,29 @@ const routes = {
       sendText(res, 400, 'Invalid battery index or relay selection failed.');
       return;
     }
-    const startCooldown = cooldownRemainingMs() === 0 && (chargerEnabled || chargingBatteryIndex !== 0);
-    chargerEnabled = false;
-    if (startCooldown) {
-      cooldownEndsAt = Date.now() + COOLDOWN_MS;
-    }
-    chargingBatteryIndex = index;
-    lastSwitchTimestamp = Date.now() - bootTime;
+    selectBattery(index);
     sendText(res, 200, `Selected charging battery: ${index}`);
   },
 
-  'POST /charger': (req, res, params) => {
-    const state = params.get('state');
-    if (state !== 'on' && state !== 'off') {
-      sendText(res, 400, 'State must be on or off.');
+  'POST /chargeMode': (req, res, params) => {
+    const mode = params.get('mode');
+    if (mode !== 'auto' && mode !== 'manual') {
+      sendText(res, 400, 'Mode must be auto or manual.');
       return;
     }
-    if (state === 'on' && cooldownRemainingMs() > 0) {
-      const remainingSeconds = Math.ceil(cooldownRemainingMs() / 1000);
-      sendText(res, 409, `Charger is cooling down (${remainingSeconds} s remaining).`);
+    chargingMode = mode;
+    lastRotationAt = Date.now();
+    sendText(res, 200, mode === 'auto' ? 'Automatic charging mode enabled.' : 'Manual charging mode enabled.');
+  },
+
+  'POST /chargerOverride': (req, res, params) => {
+    const off = params.get('off');
+    if (off !== 'true' && off !== 'false') {
+      sendText(res, 400, "Parameter 'off' must be true or false.");
       return;
     }
-    if (state === 'on' && chargingBatteryIndex === 0) {
-      sendText(res, 409, 'Select a battery and confirm MCP23017 availability before enabling the charger.');
-      return;
-    }
-    chargerEnabled = state === 'on';
-    sendText(res, 200, chargerEnabled ? 'Charger supply enabled.' : 'Charger supply disabled.');
+    chargerOverrideOff = off === 'true';
+    sendText(res, 200, chargerOverrideOff ? 'Charger override enabled (forced off).' : 'Charger override cleared.');
   },
 
   'POST /update': (req, res) => {
