@@ -15,7 +15,7 @@
   <table>
     <thead>
       <tr>
-        <th>Battery No.</th>
+        <th>Battery</th>
         <th>Voltage (V)</th>
         <th></th>
       </tr>
@@ -39,15 +39,9 @@
     <p class="upload-help">Switches the charger's mains supply. Confirm before enabling; use properly rated mains hardware.</p>
   </section>
 
-  <section class="charger-control">
-    <h2>SD card</h2>
-    <p id="sdFormatStatus" role="status">Formats the card as FAT/FAT32 and recreates the BMS files.</p>
-    <button class="button button2" id="formatSdButton" type="button">Format SD card</button>
-  </section>
-
   <section class="firmware-upload">
     <h2>Firmware update</h2>
-    <p class="upload-help">Choose an ESP32 firmware .bin file. The monitor will restart after a successful update.</p>
+    <p class="upload-help">Choose an ESP8266 firmware .bin file. The monitor will restart after a successful update.</p>
     <form id="firmwareUploadForm">
       <label for="firmwareFile">Firmware file</label>
       <input id="firmwareFile" name="firmware" type="file" accept=".bin,application/octet-stream" required>
@@ -191,7 +185,6 @@
 
   document.getElementById('firmwareUploadForm').addEventListener('submit', (event) => {
     event.preventDefault();
-
     const fileInput = document.getElementById('firmwareFile');
     const status = document.getElementById('firmwareUploadStatus');
     const progress = document.getElementById('firmwareProgress');
@@ -205,7 +198,6 @@
 
     const formData = new FormData();
     formData.append('firmware', file, file.name);
-
     const request = new XMLHttpRequest();
     request.open('POST', getUrl('update'));
     button.disabled = true;
@@ -214,15 +206,11 @@
     status.textContent = 'Uploading firmware…';
 
     request.upload.addEventListener('progress', (progressEvent) => {
-      if (progressEvent.lengthComputable) {
-        progress.value = Math.round((progressEvent.loaded / progressEvent.total) * 100);
-      }
+      if (progressEvent.lengthComputable) progress.value = Math.round((progressEvent.loaded / progressEvent.total) * 100);
     });
 
     request.addEventListener('load', () => {
-      status.textContent = request.status >= 200 && request.status < 300
-        ? request.responseText
-        : `Upload failed (${request.status}): ${request.responseText || request.statusText}`;
+      status.textContent = request.status >= 200 && request.status < 300 ? request.responseText : `Upload failed (${request.status}): ${request.responseText || request.statusText}`;
       button.disabled = false;
     });
 
@@ -232,27 +220,6 @@
     });
 
     request.send(formData);
-  });
-
-  document.getElementById('formatSdButton').addEventListener('click', async () => {
-    if (!window.confirm('Format the SD card? This permanently erases every file on the card.')) {
-      return;
-    }
-
-    const button = document.getElementById('formatSdButton');
-    const status = document.getElementById('sdFormatStatus');
-    button.disabled = true;
-    status.textContent = 'Formatting SD card…';
-
-    try {
-      const response = await postToDevice('formatSD');
-      if (!response.ok) throw new Error(await response.text());
-      status.textContent = await response.text();
-    } catch (error) {
-      status.textContent = `SD format failed: ${error.message}`;
-    } finally {
-      button.disabled = false;
-    }
   });
 </script>
 

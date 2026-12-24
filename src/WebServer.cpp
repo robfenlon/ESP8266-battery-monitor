@@ -243,28 +243,13 @@ void WebServer::begin()
                    const Battery &battery = batteries_[batteryIndex - 1];
                    request->send(200, "text/plain", battery.hasValidReading() ? String(battery.voltage(), 3) : "null"); });
 
-    server_.on("/formatSD", HTTP_POST, [this](AsyncWebServerRequest *request)
-               {
-                   if (!fileManager_.formatCard())
-                   {
-                       request->send(500, "text/plain", "SD card format failed.");
-                       return;
-                   }
-                   request->send(200, "text/plain", "SD card formatted and remounted successfully."); });
 
     server_.on("/update", HTTP_POST,
                [this](AsyncWebServerRequest *request)
                {
-                   if (firmwareUploadRequest_ != request)
-                   {
-                       request->send(400, "text/plain", "No firmware image was received.");
-                       return;
-                   }
-
                    if (!firmwareUploadSucceeded_)
                    {
-                       const int status = firmwareUploadError_ == "Invalid firmware filename" ? 400 : 500;
-                       request->send(status, "text/plain", firmwareUploadError_.isEmpty() ? "Firmware update failed." : firmwareUploadError_);
+                       request->send(500, "text/plain", firmwareUploadError_.isEmpty() ? "Firmware update failed." : firmwareUploadError_);
                        firmwareUploadRequest_ = nullptr;
                        firmwareUploadStarted_ = false;
                        firmwareUploadError_ = "";
@@ -306,14 +291,10 @@ void WebServer::begin()
                            firmwareUploadError_ = String("Unable to start firmware update: ") + getUpdateErrorString();
                            return;
                        }
-
                        firmwareUploadStarted_ = true;
                    }
 
-                   if (firmwareUploadError_.length() > 0 || !firmwareUploadStarted_)
-                   {
-                       return;
-                   }
+                   if (firmwareUploadError_.length() > 0 || !firmwareUploadStarted_) return;
 
                    if (len > 0 && Update.write(data, len) != len)
                    {

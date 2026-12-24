@@ -59,13 +59,6 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (req.method === 'POST' && req.url === '/formatSD') {
-    res.statusCode = 200;
-    res.setHeader('Content-Type', 'text/plain');
-    res.end('Mock SD card format successful.');
-    return;
-  }
-
   res.statusCode = 404;
   res.end(JSON.stringify({ error: 'Not found' }));
 });
