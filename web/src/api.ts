@@ -35,8 +35,6 @@ export const setCharger = (enabled: boolean) => post(`/charger?state=${enabled ?
 
 export const selectChargingBattery = (index: number) => post(`/chargeBattery?index=${index}`);
 
-export const formatSdCard = () => post('/formatSD');
-
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Resolves when the device answers again after a firmware update. */

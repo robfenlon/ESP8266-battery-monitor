@@ -232,15 +232,6 @@ void WebServer::begin()
                    const Battery &battery = batteries_[batteryIndex - 1];
                    request->send(200, "text/plain", battery.hasValidReading() ? String(battery.voltage(), 3) : "null"); });
 
-    server_.on("/formatSD", HTTP_POST, [this](AsyncWebServerRequest *request)
-               {
-                   if (!fileManager_.formatCard())
-                   {
-                       request->send(500, "text/plain", "SD card format failed.");
-                       return;
-                   }
-                   request->send(200, "text/plain", "SD card formatted and remounted successfully."); });
-
     server_.on("/update", HTTP_POST,
                [this](AsyncWebServerRequest *request)
                {

@@ -27,7 +27,7 @@ Battery batteries[kBatteryCount] = {
 FileManager fileManager;
 WebServer webServer(relayController, batteries, fileManager);
 
-constexpr uint32_t kSampleIntervalMs = 30000UL;
+constexpr uint32_t kSampleIntervalMs = 15UL * 60UL * 1000UL;
 constexpr uint32_t kChargeRotationIntervalMs = 12UL * 60UL * 60UL * 1000UL;
 constexpr uint32_t kAdcPrintIntervalMs = 1000UL;
 

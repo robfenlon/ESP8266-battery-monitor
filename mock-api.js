@@ -90,8 +90,6 @@ const routes = {
     sendText(res, 200, chargerEnabled ? 'Charger supply enabled.' : 'Charger supply disabled.');
   },
 
-  'POST /formatSD': (req, res) => sendText(res, 200, 'Mock SD card format successful.'),
-
   'POST /update': (req, res) => {
     req.resume();
     req.on('end', () => sendText(res, 200, 'Mock firmware upload successful.'));

@@ -1,12 +1,8 @@
 #include "FileManager.h"
-
-#if defined(ESP8266)
-#include <SDFS.h>
-#endif
+#include <LittleFS.h>
 
 FileManager::FileManager()
-    : spi_(SPI),
-      initialized_(false)
+    : initialized_(false)
 {
 }
 
@@ -17,74 +13,23 @@ bool FileManager::begin()
         return true;
     }
 
-#if defined(ESP8266)
-    pinMode(kCsPin, OUTPUT);
-    digitalWrite(kCsPin, HIGH);
-
-    spi_.begin();
-
-    bool sdReady = SD.begin(kCsPin, SPI_HALF_SPEED);
-    if (!sdReady)
+    if (!LittleFS.begin())
     {
-        delay(50);
-        SD.end(false);
-        spi_.begin();
-        pinMode(kCsPin, OUTPUT);
-        digitalWrite(kCsPin, HIGH);
-        sdReady = SD.begin(kCsPin, SPI_QUARTER_SPEED);
-    }
-
-    if (!sdReady)
-#else
-    spi_.begin(kSckPin, kMisoPin, kMosiPin, kCsPin);
-    if (!SD.begin(kCsPin, spi_))
-#endif
-    {
-        Serial.printf("SD card initialization failed (CS=GPIO%u, SCK=GPIO%u, MISO=GPIO%u, MOSI=GPIO%u)\n",
-                      kCsPin, kSckPin, kMisoPin, kMosiPin);
-        Serial.println("Check 3.3V power, shared ground, SPI wiring, card seating, and FAT32/exFAT formatting.");
+        Serial.println("LittleFS initialization failed");
         return false;
     }
-
-#if defined(ESP8266)
-    Serial.printf("SD card ready: type=%u FAT type=%u size=%llu bytes\n",
-                  SD.type(), SD.fatType(), SD.size64());
-#else
-    Serial.println("SD card ready");
-#endif
 
     ensureConfigFile();
     ensureHistoryFile();
     ensureBatteryConfigFile();
     initialized_ = true;
-    return true;
-}
 
-bool FileManager::formatCard()
-{
-#if defined(ESP8266)
-    pinMode(kCsPin, OUTPUT);
-    digitalWrite(kCsPin, HIGH);
-    spi_.begin();
-
-    SD.end(false);
-    SDFS.setConfig(sdfs::SDFSConfig(kCsPin, SPI_QUARTER_SPEED));
-
-    Serial.println("Formatting SD card as FAT/FAT32; this erases all card data...");
-    if (!SDFS.format())
+    FSInfo fsInfo;
+    if (LittleFS.info(fsInfo))
     {
-        Serial.println("SD card format failed.");
-        initialized_ = false;
-        return false;
+        Serial.printf("LittleFS ready: %u bytes used of %u\n", fsInfo.usedBytes, fsInfo.totalBytes);
     }
-
-    initialized_ = false;
-    Serial.println("SD card format complete.");
-    return begin();
-#else
-    Serial.println("SD card formatting is only implemented for the ESP8266 build.");
-    return false;
-#endif
+    return true;
 }
 
 bool FileManager::isReady() const
@@ -102,7 +47,16 @@ bool FileManager::appendVoltageHistory(const BatteryLog &log)
     String sampleRows;
     for (uint8_t i = 0; i < kBatteryCount; ++i)
     {
+        if (isnan(log.voltage[i]) || log.voltage[i] < 2.0f)
+        {
+            continue;
+        }
         sampleRows += String(log.timestamp) + "," + String(i + 1) + "," + String(log.voltage[i], 3) + "\n";
+    }
+
+    if (sampleRows.isEmpty())
+    {
+        return true;
     }
     return writeFile(kHistoryPath, sampleRows, true);
 }
@@ -173,28 +127,16 @@ void FileManager::listRoot() const
         return;
     }
 
-    File root = SD.open("/");
-    if (!root)
+    Dir root = LittleFS.openDir("/");
+    while (root.next())
     {
-        Serial.println("Failed to open SD root directory");
-        return;
+        Serial.println(root.fileName());
     }
-
-    while (File entry = root.openNextFile())
-    {
-        Serial.println(entry.name());
-        entry.close();
-    }
-    root.close();
 }
 
 bool FileManager::writeFile(const String &path, const String &content, bool append) const
 {
-#if defined(ESP8266)
-    File file = SD.open(path.c_str(), append ? "a" : "w");
-#else
-    File file = SD.open(path.c_str(), append ? FILE_APPEND : FILE_WRITE);
-#endif
+    File file = LittleFS.open(path, append ? "a" : "w");
     if (!file)
     {
         Serial.println("Failed to open file for writing: " + path);
@@ -208,7 +150,7 @@ bool FileManager::writeFile(const String &path, const String &content, bool appe
 
 String FileManager::readFile(const String &path) const
 {
-    File file = SD.open(path.c_str());
+    File file = LittleFS.open(path, "r");
     if (!file)
     {
         return String();
@@ -225,7 +167,7 @@ String FileManager::readFile(const String &path) const
 
 bool FileManager::ensureConfigFile() const
 {
-    if (!SD.exists(kConfigPath))
+    if (!LittleFS.exists(kConfigPath))
     {
         String config = "# Battery monitor configuration\n";
         config += "wifi_ssid=\n";
@@ -240,7 +182,7 @@ bool FileManager::ensureConfigFile() const
 
 bool FileManager::ensureHistoryFile() const
 {
-    if (!SD.exists(kHistoryPath))
+    if (!LittleFS.exists(kHistoryPath))
     {
         return writeFile(kHistoryPath, "timestamp_s,battery_index,voltage_v\n", false);
     }
@@ -249,7 +191,7 @@ bool FileManager::ensureHistoryFile() const
 
 bool FileManager::ensureBatteryConfigFile() const
 {
-    if (SD.exists(kBatteryConfigPath))
+    if (LittleFS.exists(kBatteryConfigPath))
     {
         return true;
     }

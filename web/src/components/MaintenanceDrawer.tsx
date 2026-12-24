@@ -1,12 +1,10 @@
 import CloseIcon from '@mui/icons-material/Close';
 import Box from '@mui/material/Box';
-import Divider from '@mui/material/Divider';
 import Drawer from '@mui/material/Drawer';
 import IconButton from '@mui/material/IconButton';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { FirmwareUpload } from './FirmwareUpload';
-import { SdCardControl } from './SdCardControl';
 
 interface Props {
   open: boolean;
@@ -27,8 +25,6 @@ export const MaintenanceDrawer = ({ open, onClose }: Props) => (
           </IconButton>
         </Stack>
         <FirmwareUpload />
-        <Divider />
-        <SdCardControl />
       </Stack>
     </Box>
   </Drawer>
