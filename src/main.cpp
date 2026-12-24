@@ -29,51 +29,18 @@ WebServer webServer(relayController, batteries, fileManager);
 
 constexpr uint32_t kSampleIntervalMs = 15UL * 60UL * 1000UL;
 constexpr uint32_t kChargeRotationIntervalMs = 12UL * 60UL * 60UL * 1000UL;
-constexpr uint32_t kAdcPrintIntervalMs = 1000UL;
+constexpr uint32_t kAdcCaptureIntervalMs = 1000UL;
 
 unsigned long lastSampleTimestamp = 0;
 unsigned long lastChargeRotationTimestamp = 0;
-unsigned long lastAdcPrintTimestamp = 0;
+unsigned long lastAdcCaptureTimestamp = 0;
 
-void printBatteryReadings()
+void captureBatteryReadings()
 {
-    Serial.println("--- Raw ADS1115 channels ---");
-    for (uint8_t adsIndex = 0; adsIndex < kAdsCount; ++adsIndex)
-    {
-        if (!voltageMonitor.isReady(adsIndex))
-        {
-            Serial.printf("ADS 0x%02X unavailable\n", kAdsAddresses[adsIndex]);
-            continue;
-        }
-
-        for (uint8_t channel = 0; channel < 4; ++channel)
-        {
-            const float adcVoltage = voltageMonitor.readAdcInputVoltage(adsIndex, channel);
-            Serial.printf("ADS 0x%02X CH%u: %.3f V\n",
-                          kAdsAddresses[adsIndex], channel, adcVoltage);
-        }
-    }
-
-    Serial.println("--- Mapped batteries ---");
     for (uint8_t i = 0; i < kBatteryCount; ++i)
     {
         Battery &battery = batteries[i];
         battery.updateReading();
-        const float adcInputVoltage = voltageMonitor.readAdcInputVoltage(battery.adsIndex(), battery.adsChannel());
-
-        Serial.printf("Battery %u (ADS 0x%02X channel %u, ADC %.3f V): ",
-                      i + 1,
-                      kAdsAddresses[battery.adsIndex()],
-                  battery.adsChannel(),
-                  adcInputVoltage);
-        if (battery.hasValidReading())
-        {
-            Serial.printf("%.3f V\n", battery.voltage());
-        }
-        else
-        {
-            Serial.println("unavailable");
-        }
     }
 }
 
@@ -91,7 +58,7 @@ void setup()
         Serial.println("Relay outputs remain unavailable; charger control is disabled.");
     }
 
-    // printBatteryReadings();
+    captureBatteryReadings();
 
     for (uint8_t i = 0; i < kBatteryCount; ++i)
     {
@@ -106,7 +73,7 @@ void setup()
     webServer.begin();
 
     lastSampleTimestamp = millis();
-    lastAdcPrintTimestamp = millis();
+    lastAdcCaptureTimestamp = millis();
     lastChargeRotationTimestamp = millis();
 }
 
@@ -117,10 +84,10 @@ void loop()
 
     const unsigned long now = millis();
 
-    if (now - lastAdcPrintTimestamp >= kAdcPrintIntervalMs)
+    if (now - lastAdcCaptureTimestamp >= kAdcCaptureIntervalMs)
     {
-        lastAdcPrintTimestamp = now;
-        // printBatteryReadings();
+        lastAdcCaptureTimestamp = now;
+        captureBatteryReadings();
     }
 
     if (now - lastSampleTimestamp >= kSampleIntervalMs)

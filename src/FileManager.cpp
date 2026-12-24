@@ -1,5 +1,32 @@
 #include "FileManager.h"
 #include <LittleFS.h>
+#if defined(ESP8266)
+#include <flash_hal.h>
+#endif
+
+namespace
+{
+bool isLittleFsPartitionBlank()
+{
+#if defined(ESP8266)
+    uint32_t buffer[64]; // 256 bytes (one flash page)
+    if (!ESP.flashRead(FS_PHYS_ADDR, buffer, sizeof(buffer)))
+    {
+        return false;
+    }
+    for (uint32_t word : buffer)
+    {
+        if (word != 0xFFFFFFFFUL)
+        {
+            return false;
+        }
+    }
+    return true;
+#else
+    return false;
+#endif
+}
+}
 
 FileManager::FileManager()
     : initialized_(false)
@@ -13,10 +40,26 @@ bool FileManager::begin()
         return true;
     }
 
+#if defined(ESP8266)
+    LittleFS.setConfig(LittleFSConfig(false));
+#endif
+
     if (!LittleFS.begin())
     {
-        Serial.println("LittleFS initialization failed");
-        return false;
+        if (isLittleFsPartitionBlank())
+        {
+            Serial.println("LittleFS partition is blank; formatting...");
+            if (!LittleFS.format() || !LittleFS.begin())
+            {
+                Serial.println("LittleFS format or mount failed");
+                return false;
+            }
+        }
+        else
+        {
+            Serial.println("LittleFS mount failed on non-blank partition; refusing to format to preserve data");
+            return false;
+        }
     }
 
     ensureConfigFile();
