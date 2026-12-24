@@ -5,5 +5,4 @@
 .vscode/ipch
 src/secrets.h
 web/node_modules
-# Generated from web/ by "npm run build"
-data
+web/dist

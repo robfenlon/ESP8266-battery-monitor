@@ -30,6 +30,13 @@ private:
     bool firmwareUploadSucceeded_ = false;
     String firmwareUploadError_;
 
+    static constexpr uint32_t kRestartDelayMs = 1000;
+    bool restartPending_ = false;
+    uint32_t restartRequestedMs_ = 0;
+
+    bool isUpdatingFirmware() const;
+    void cancelFirmwareUpload();
+
     String getBatteryConfigJson() const;
     String getVoltagesJson() const;
     String getApplicationJson() const;

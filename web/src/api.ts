@@ -37,6 +37,22 @@ export const selectChargingBattery = (index: number) => post(`/chargeBattery?ind
 
 export const formatSdCard = () => post('/formatSD');
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Resolves when the device answers again after a firmware update. */
+export const waitForRestart = async () => {
+  await sleep(5000); // The device keeps answering for a moment before it restarts.
+  for (;;) {
+    try {
+      const response = await fetch('/data', { signal: AbortSignal.timeout(3000) });
+      if (response.ok) return;
+    } catch {
+      // Still restarting.
+    }
+    await sleep(1000);
+  }
+};
+
 /** Uses XMLHttpRequest because fetch does not report upload progress. */
 export const uploadFirmware = (file: File, onProgress: (percent: number) => void): Promise<string> =>
   new Promise((resolve, reject) => {

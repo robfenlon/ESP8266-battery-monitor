@@ -5,7 +5,7 @@ import LinearProgress from '@mui/material/LinearProgress';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useRef, useState, type ChangeEvent } from 'react';
-import { errorMessage, uploadFirmware } from '../api';
+import { errorMessage, uploadFirmware, waitForRestart } from '../api';
 
 type UploadState =
   | { step: 'idle' }
@@ -37,8 +37,10 @@ export const FirmwareUpload = () => {
     setUpload({ step: 'uploading', percent: 0 });
     try {
       const message = await uploadFirmware(file, (percent) => setUpload({ step: 'uploading', percent }));
-      setUpload({ step: 'done', severity: 'success', message });
+      setUpload({ step: 'done', severity: 'success', message: `${message} This page will reload.` });
       setFile(null);
+      await waitForRestart();
+      window.location.reload(); // The new firmware may contain a new version of this page.
     } catch (error) {
       setUpload({ step: 'done', severity: 'error', message: errorMessage(error) });
     }
@@ -50,7 +52,8 @@ export const FirmwareUpload = () => {
         Firmware update
       </Typography>
       <Typography variant="body2" sx={{ color: 'text.secondary' }}>
-        Choose a firmware .bin file. The monitor restarts after a successful update.
+        Choose a firmware .bin file, which also contains this web page. The charger turns off first, and the
+        monitor restarts after a successful update.
       </Typography>
 
       <input
