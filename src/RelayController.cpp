@@ -6,8 +6,18 @@ RelayController::RelayController()
       outputState_(kRelayActiveLow ? 0xFFFF : 0x0000),
       chargingBatteryIndex_(0),
       lastSwitchTimestamp_(0),
-      chargerEnabled_(false)
+      chargerEnabled_(false),
+      chargerCooldownActive_(false),
+      chargerCooldownStartMs_(0)
 {
+}
+
+void RelayController::update()
+{
+    if (chargerCooldownActive_ && millis() - chargerCooldownStartMs_ >= kChargerCooldownMs)
+    {
+        chargerCooldownActive_ = false;
+    }
 }
 
 bool RelayController::begin(TwoWire &wire)
@@ -82,9 +92,18 @@ bool RelayController::selectChargingBatteryIndex(uint8_t batteryIndex)
         return false;
     }
 
+    update();
+    const bool startCooldown = !chargerCooldownActive_ && (chargerEnabled_ || chargingBatteryIndex_ != 0);
+
     if (!setChargerEnabled(false))
     {
         return false;
+    }
+
+    if (startCooldown)
+    {
+        chargerCooldownActive_ = true;
+        chargerCooldownStartMs_ = millis();
     }
 
     for (uint8_t i = 0; i < kBatteryCount; ++i)
@@ -110,7 +129,8 @@ bool RelayController::selectChargingBatteryIndex(uint8_t batteryIndex)
 
 bool RelayController::setChargerEnabled(bool enabled)
 {
-    if (enabled && chargingBatteryIndex_ == 0)
+    update();
+    if (enabled && (chargingBatteryIndex_ == 0 || chargerCooldownActive_))
     {
         return false;
     }
@@ -135,4 +155,20 @@ uint32_t RelayController::lastSwitchTimestamp() const
 bool RelayController::chargerEnabled() const
 {
     return chargerEnabled_;
+}
+
+bool RelayController::isChargerCoolingDown() const
+{
+    return chargerCooldownRemainingMs() > 0;
+}
+
+uint32_t RelayController::chargerCooldownRemainingMs() const
+{
+    if (!chargerCooldownActive_)
+    {
+        return 0;
+    }
+
+    const uint32_t elapsed = millis() - chargerCooldownStartMs_;
+    return elapsed >= kChargerCooldownMs ? 0 : kChargerCooldownMs - elapsed;
 }

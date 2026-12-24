@@ -81,16 +81,6 @@ String WebServer::getBatteryConfigJson() const
     return json;
 }
 
-String WebServer::processor(const String &var)
-{
-    Serial.println(var);
-    if (var == "VOLTAGE")
-    {
-        return batteries_[0].hasValidReading() ? String(batteries_[0].voltage(), 3) : String();
-    }
-    return String();
-}
-
 String WebServer::getApplicationJson() const
 {
     String json = "{";
@@ -99,6 +89,7 @@ String WebServer::getApplicationJson() const
     json += "\"chargingBatteryIndex\":" + String(relayController_.chargingBatteryIndex()) + ",";
     json += "\"lastSwitchTimestamp\":" + String(relayController_.lastSwitchTimestamp()) + ",";
     json += "\"chargerEnabled\":" + String(relayController_.chargerEnabled() ? "true" : "false") + ",";
+    json += "\"chargerCooldownRemainingMs\":" + String(relayController_.chargerCooldownRemainingMs()) + ",";
     json += "\"relayReady\":" + String(relayController_.isReady() ? "true" : "false");
     json += "}";
     return json;
@@ -147,13 +138,6 @@ void WebServer::begin()
     configTime(0, 0, "pool.ntp.org", "time.nist.gov");
 
     Serial.println(WiFi.localIP());
-
-    server_.on("/", HTTP_GET, [this](AsyncWebServerRequest *request)
-               { request->send(LittleFS, "/index.html", String(), false, [this](const String &var)
-                               { return processor(var); }); });
-
-    server_.on("/style.css", HTTP_GET, [](AsyncWebServerRequest *request)
-               { request->send(LittleFS, "/style.css", "text/css"); });
 
     server_.on("/data", HTTP_GET, [this](AsyncWebServerRequest *request)
                { request->send(200, "application/json", getApplicationJson()); });
@@ -213,6 +197,12 @@ void WebServer::begin()
                        return;
                    }
                    const bool enabled = state == "on";
+                   if (enabled && relayController_.isChargerCoolingDown())
+                   {
+                       const uint32_t remainingSeconds = (relayController_.chargerCooldownRemainingMs() + 999UL) / 1000UL;
+                       request->send(409, "text/plain", "Charger is cooling down (" + String(remainingSeconds) + " s remaining).");
+                       return;
+                   }
                    if (!relayController_.setChargerEnabled(enabled))
                    {
                        request->send(409, "text/plain", "Select a battery and confirm MCP23017 availability before enabling the charger.");
@@ -332,6 +322,13 @@ void WebServer::begin()
                        }
                    }
                });
+
+    // React app, built from web/ into LittleFS as .gz files. Asset names contain a
+    // content hash, so browsers can cache them forever. index.html must not be cached:
+    // its ETag can be just the file size, which may not change between builds.
+    // Registered last so that the API routes above take priority.
+    server_.serveStatic("/assets/", LittleFS, "/assets/").setCacheControl("public, max-age=31536000, immutable");
+    server_.serveStatic("/", LittleFS, "/").setDefaultFile("index.html").setCacheControl("no-store");
 
     server_.begin();
 }

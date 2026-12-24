@@ -33,7 +33,6 @@ private:
     String getBatteryConfigJson() const;
     String getVoltagesJson() const;
     String getApplicationJson() const;
-    String processor(const String &var);
 };
 
 #endif

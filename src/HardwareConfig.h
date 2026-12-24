@@ -26,6 +26,7 @@ constexpr uint8_t kMcpRelayCount = 16;
 constexpr uint8_t kMcpAddress = 0x20;
 constexpr bool kRelayActiveLow = true;
 constexpr uint32_t kRelayBreakBeforeMakeMs = 250;
+constexpr uint32_t kChargerCooldownMs = 30000UL;
 
 // Calibration measured in the BMS Arduino Test project.
 constexpr float kAdcLowVoltage = 1.515f;

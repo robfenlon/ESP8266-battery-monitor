@@ -112,6 +112,7 @@ void setup()
 
 void loop()
 {
+    relayController.update();
     webServer.update();
 
     const unsigned long now = millis();
