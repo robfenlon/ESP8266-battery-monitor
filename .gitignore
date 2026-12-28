@@ -4,5 +4,14 @@
 .vscode/launch.json
 .vscode/ipch
 src/secrets.h
-web/node_modules
+/node_modules/
+/supabase/.temp/
+/supabase/.branches/
+/supabase/.env
+/supabase/.env.*
+!/supabase/config.toml
+!/supabase/migrations/
+!/supabase/functions/
+!/supabase/README.md
+web/node_modules/
 web/dist
