@@ -60,7 +60,10 @@ void setup()
     // Both ADS1115s and the MCP23017 share the board's configured I²C bus.
     Wire.begin(kI2cSdaPin, kI2cSclPin);
 
-    fileManager.begin();
+    if (!fileManager.begin())
+    {
+        DeviceSerial.println("LittleFS unavailable; voltage history cannot be saved.");
+    }
     voltageMonitor.begin(Wire);
     if (!relayController.begin(Wire))
     {
@@ -140,10 +143,27 @@ void loop()
 
         FileManager::BatteryLog log;
         log.timestamp = static_cast<uint32_t>(time(nullptr));
+        uint8_t validSampleCount = 0;
         for (uint8_t i = 0; i < kBatteryCount; ++i)
         {
             log.voltage[i] = batteries[i].hasValidReading() ? batteries[i].voltage() : NAN;
+            if (!isnan(log.voltage[i]) && log.voltage[i] >= 2.0f)
+            {
+                ++validSampleCount;
+            }
         }
-        fileManager.appendVoltageHistory(log);
+        if (validSampleCount == 0)
+        {
+            DeviceSerial.println("Voltage history skipped: no valid battery readings at or above 2.0 V.");
+        }
+        else if (fileManager.appendVoltageHistory(log))
+        {
+            DeviceSerial.printf("Voltage history saved: %u battery samples at epoch %lu.\n",
+                                validSampleCount, static_cast<unsigned long>(log.timestamp));
+        }
+        else
+        {
+            DeviceSerial.println("Voltage history save failed.");
+        }
     }
 }
