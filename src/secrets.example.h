@@ -1,5 +1,7 @@
 #pragma once
 
+#define DISABLE_SUPABASE 0 // false: enable Supabase sync after credentials are configured.
+
 // Copy these Supabase definitions into the ignored src/secrets.h used by the firmware.
 // Never put a Supabase secret/service-role key here. The publishable key is public; device token is scoped to one device.
 #define SUPABASE_URL "https://YOUR_PROJECT_REF.supabase.co"

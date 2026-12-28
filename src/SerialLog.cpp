@@ -3,6 +3,15 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <time.h>
+#include <LittleFS.h>
+
+namespace
+{
+void getPersistentSlotPath(uint8_t slot, char *path, size_t pathSize)
+{
+    snprintf(path, pathSize, "/device_log_%02u.csv", slot);
+}
+}
 
 SerialLog DeviceSerial;
 
@@ -11,13 +20,44 @@ SerialLog::SerialLog()
       pendingUptimeMs_(0),
       pendingTimestamp_(0),
       oldestEntry_(0),
-      entryCount_(0)
+    entryCount_(0),
+    persistentSequence_(0),
+    persistentStorageReady_(false)
 {
 }
 
 void SerialLog::begin(unsigned long baudRate)
 {
     Serial.begin(baudRate);
+}
+
+void SerialLog::attachPersistentStorage()
+{
+    if (persistentStorageReady_)
+    {
+        return;
+    }
+
+    persistentSequence_ = findLatestPersistentSequence();
+
+    // Persist any messages emitted while LittleFS was mounting (for example a format notice).
+    size_t firstIndex;
+    size_t count;
+    noInterrupts();
+    firstIndex = oldestEntry_;
+    count = entryCount_;
+    interrupts();
+    for (size_t i = 0; i < count; ++i)
+    {
+        Entry entry;
+        noInterrupts();
+        entry = entries_[(firstIndex + i) % kMaxEntries];
+        interrupts();
+        persistEntry(entry);
+    }
+
+    restorePersistentEntries(persistentSequence_);
+    persistentStorageReady_ = true;
 }
 
 size_t SerialLog::write(uint8_t value)
@@ -80,6 +120,7 @@ void SerialLog::printf(const char *format, ...)
 
 void SerialLog::commitPendingMessage()
 {
+    Entry entry;
     noInterrupts();
     if (pendingLength_ == 0)
     {
@@ -88,8 +129,23 @@ void SerialLog::commitPendingMessage()
     }
 
     pendingMessage_[pendingLength_] = '\0';
+    entry.uptimeMs = pendingUptimeMs_;
+    entry.timestamp = pendingTimestamp_;
+    memcpy(entry.message, pendingMessage_, pendingLength_ + 1);
+    pendingLength_ = 0;
     removeExpiredEntries(millis());
+    appendEntryToMemory(entry);
+    const bool persist = persistentStorageReady_;
+    interrupts();
 
+    if (persist)
+    {
+        persistEntry(entry);
+    }
+}
+
+void SerialLog::appendEntryToMemory(const Entry &entry)
+{
     size_t writeIndex;
     if (entryCount_ < kMaxEntries)
     {
@@ -101,12 +157,117 @@ void SerialLog::commitPendingMessage()
         writeIndex = oldestEntry_;
         oldestEntry_ = (oldestEntry_ + 1) % kMaxEntries;
     }
+    entries_[writeIndex] = entry;
+}
 
-    entries_[writeIndex].uptimeMs = pendingUptimeMs_;
-    entries_[writeIndex].timestamp = pendingTimestamp_;
-    memcpy(entries_[writeIndex].message, pendingMessage_, pendingLength_ + 1);
-    pendingLength_ = 0;
-    interrupts();
+void SerialLog::persistEntry(const Entry &entry)
+{
+    const uint32_t sequence = ++persistentSequence_;
+    char path[24];
+    getPersistentSlotPath(static_cast<uint8_t>(sequence % kMaxEntries), path, sizeof(path));
+
+    File file = LittleFS.open(path, "w");
+    if (!file)
+    {
+        Serial.println("Could not open persistent serial log slot.");
+        return;
+    }
+
+    char line[176];
+    const int length = snprintf(line, sizeof(line), "%lu,%lu,%lu,%s\n",
+                                static_cast<unsigned long>(sequence),
+                                static_cast<unsigned long>(entry.timestamp),
+                                static_cast<unsigned long>(entry.uptimeMs), entry.message);
+    const bool written = length > 0 && static_cast<size_t>(length) < sizeof(line) &&
+                         file.write(reinterpret_cast<const uint8_t *>(line), static_cast<size_t>(length)) == static_cast<size_t>(length);
+    file.close();
+    if (!written)
+    {
+        Serial.println("Could not commit persistent serial log entry.");
+    }
+}
+
+bool SerialLog::readPersistentSlot(uint8_t slot, uint32_t &sequence, Entry &entry) const
+{
+    char path[24];
+    getPersistentSlotPath(slot, path, sizeof(path));
+    File file = LittleFS.open(path, "r");
+    if (!file)
+    {
+        return false;
+    }
+
+    String row = file.readStringUntil('\n');
+    file.close();
+    const int firstComma = row.indexOf(',');
+    const int secondComma = firstComma < 0 ? -1 : row.indexOf(',', firstComma + 1);
+    const int thirdComma = secondComma < 0 ? -1 : row.indexOf(',', secondComma + 1);
+    if (firstComma < 0 || secondComma < 0 || thirdComma < 0)
+    {
+        return false;
+    }
+
+    sequence = static_cast<uint32_t>(row.substring(0, firstComma).toInt());
+    entry.timestamp = static_cast<uint32_t>(row.substring(firstComma + 1, secondComma).toInt());
+    const String message = row.substring(thirdComma + 1);
+    const size_t messageLength = min(message.length(), kMaxMessageLength - 1);
+    memcpy(entry.message, message.c_str(), messageLength);
+    entry.message[messageLength] = '\0';
+
+    const uint32_t nowMs = millis();
+    const time_t now = time(nullptr);
+    if (entry.timestamp > 0 && now >= static_cast<time_t>(entry.timestamp))
+    {
+        const uint32_t maxAgeMs = static_cast<uint32_t>(kRetentionMs + 1U);
+        const time_t ageSeconds = now - static_cast<time_t>(entry.timestamp);
+        const uint32_t ageMs = ageSeconds > static_cast<time_t>(maxAgeMs / 1000U)
+                                   ? maxAgeMs
+                                   : static_cast<uint32_t>(ageSeconds) * 1000U;
+        entry.uptimeMs = nowMs - ageMs;
+    }
+    else
+    {
+        entry.uptimeMs = nowMs;
+    }
+    return sequence > 0;
+}
+
+uint32_t SerialLog::findLatestPersistentSequence() const
+{
+    uint32_t latestSequence = 0;
+    for (uint8_t slot = 0; slot < kMaxEntries; ++slot)
+    {
+        uint32_t sequence = 0;
+        Entry entry;
+        if (readPersistentSlot(slot, sequence, entry) && sequence > latestSequence)
+        {
+            latestSequence = sequence;
+        }
+    }
+    return latestSequence;
+}
+
+void SerialLog::restorePersistentEntries(uint32_t latestSequence)
+{
+    oldestEntry_ = 0;
+    entryCount_ = 0;
+    if (latestSequence == 0)
+    {
+        return;
+    }
+
+    const uint32_t firstSequence = latestSequence >= kMaxEntries ? latestSequence - kMaxEntries + 1 : 1;
+    for (uint32_t expected = firstSequence; expected <= latestSequence; ++expected)
+    {
+        uint32_t sequence = 0;
+        Entry entry;
+        const uint8_t slot = static_cast<uint8_t>(expected % kMaxEntries);
+        if (readPersistentSlot(slot, sequence, entry) && sequence == expected)
+        {
+            appendEntryToMemory(entry);
+        }
+    }
+    removeExpiredEntries(millis());
 }
 
 void SerialLog::removeExpiredEntries(uint32_t nowMs)

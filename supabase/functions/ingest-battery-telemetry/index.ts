@@ -8,7 +8,6 @@ const corsHeaders = {
 
 const jsonHeaders = { ...corsHeaders, "Content-Type": "application/json" };
 const maxBodyBytes = 16_384;
-const maxSamples = 24;
 const retentionWindowMs = 30 * 24 * 60 * 60 * 1000;
 
 function response(status: number, message: string): Response {
@@ -61,20 +60,22 @@ Deno.serve(async (request: Request): Promise<Response> => {
   }
 
   if (!isRecord(payload) || typeof payload.deviceId !== "string" ||
-      !Array.isArray(payload.samples) || payload.samples.length > maxSamples ||
+      !isRecord(payload.snapshot) || !Array.isArray(payload.snapshot.voltages) ||
+      payload.snapshot.voltages.length !== 7 ||
       !Number.isInteger(payload.selectedBatteryIndex) ||
       (payload.selectedBatteryIndex as number) < 0 || (payload.selectedBatteryIndex as number) > 7 ||
       !Number.isInteger(payload.observedAt) || (payload.observedAt as number) < 1_704_067_200) {
     return response(400, "Invalid telemetry payload");
   }
 
-  const samples = payload.samples;
-  for (const sample of samples) {
-    if (!isRecord(sample) || !Number.isInteger(sample.batteryIndex) ||
-        (sample.batteryIndex as number) < 1 || (sample.batteryIndex as number) > 7 ||
-        !Number.isInteger(sample.timestamp) || (sample.timestamp as number) < 1_704_067_200 ||
-        typeof sample.voltage !== "number" || !Number.isFinite(sample.voltage) ||
-        sample.voltage < 2 || sample.voltage > 20) {
+  const snapshot = payload.snapshot;
+  const voltages = snapshot.voltages;
+  if (!Number.isInteger(snapshot.timestamp) || (snapshot.timestamp as number) < 1_704_067_200 ||
+      !voltages.some((voltage) => voltage !== null)) {
+    return response(400, "Invalid snapshot timestamp or empty voltage snapshot");
+  }
+  for (const voltage of voltages) {
+    if (voltage !== null && (typeof voltage !== "number" || !Number.isFinite(voltage) || voltage < 2 || voltage > 20)) {
       return response(400, "Invalid voltage sample");
     }
   }
@@ -97,43 +98,33 @@ Deno.serve(async (request: Request): Promise<Response> => {
     return response(401, "Invalid device credentials");
   }
 
-  let acceptedSamples = 0;
-  if (samples.length > 0) {
-    const cutoffMs = Date.now() - retentionWindowMs;
-    const retainedSamples = samples.filter((sample) => (sample.timestamp as number) * 1000 >= cutoffMs);
-    acceptedSamples = retainedSamples.length;
-    const rows = retainedSamples.map((sample) => ({
+  const sampledAtMs = (snapshot.timestamp as number) * 1000;
+  let storedSnapshot = false;
+  if (sampledAtMs >= Date.now() - retentionWindowMs) {
+    const row = {
       device_id: device.id,
-      battery_index: sample.batteryIndex,
-      sampled_at: new Date((sample.timestamp as number) * 1000).toISOString(),
-      voltage: sample.voltage,
-    }));
-    if (rows.length > 0) {
-      const { error } = await supabase
-        .from("battery_voltage_samples")
-        .upsert(rows, { onConflict: "device_id,battery_index,sampled_at", ignoreDuplicates: true });
-      if (error) {
-        console.error("Voltage sample write failed", error.message);
-        return response(500, "Could not store voltage samples");
-      }
-    }
-
-  }
-
-  const observedAt = new Date((payload.observedAt as number) * 1000).toISOString();
-  const { error: statusError } = await supabase
-    .from("battery_device_status")
-    .upsert({
-      device_id: device.id,
+      sampled_at: new Date(sampledAtMs).toISOString(),
+      observed_at: new Date((payload.observedAt as number) * 1000).toISOString(),
       selected_battery_index: payload.selectedBatteryIndex,
-      observed_at: observedAt,
-    }, { onConflict: "device_id" });
-  if (statusError) {
-    console.error("Device status write failed", statusError.message);
-    return response(500, "Could not store device status");
+      voltage_1: voltages[0],
+      voltage_2: voltages[1],
+      voltage_3: voltages[2],
+      voltage_4: voltages[3],
+      voltage_5: voltages[4],
+      voltage_6: voltages[5],
+      voltage_7: voltages[6],
+    };
+    const { error } = await supabase
+      .from("battery_voltage_snapshots")
+      .upsert(row, { onConflict: "device_id,sampled_at", ignoreDuplicates: true });
+    if (error) {
+      console.error("Voltage snapshot write failed", error.message);
+      return response(500, "Could not store voltage snapshot");
+    }
+    storedSnapshot = true;
   }
 
-  return new Response(JSON.stringify({ acceptedSamples }), {
+  return new Response(JSON.stringify({ storedSnapshot }), {
     status: 200,
     headers: jsonHeaders,
   });

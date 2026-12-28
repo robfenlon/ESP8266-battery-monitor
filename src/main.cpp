@@ -56,6 +56,22 @@ void saveRotationElapsed()
 void setup()
 {
     DeviceSerial.begin(115200);
+#if defined(ESP8266)
+    DeviceSerial.println(String("Previous reset reason: ") + ESP.getResetReason());
+    DeviceSerial.println(ESP.getResetInfo());
+    const rst_info *resetInfo = ESP.getResetInfoPtr();
+    if (resetInfo != nullptr)
+    {
+        DeviceSerial.printf("Reset registers: reason=%lu exception=%lu epc1=0x%08lx epc2=0x%08lx epc3=0x%08lx excvaddr=0x%08lx depc=0x%08lx\n",
+                            static_cast<unsigned long>(resetInfo->reason),
+                            static_cast<unsigned long>(resetInfo->exccause),
+                            static_cast<unsigned long>(resetInfo->epc1),
+                            static_cast<unsigned long>(resetInfo->epc2),
+                            static_cast<unsigned long>(resetInfo->epc3),
+                            static_cast<unsigned long>(resetInfo->excvaddr),
+                            static_cast<unsigned long>(resetInfo->depc));
+    }
+#endif
 
     // Both ADS1115s and the MCP23017 share the board's configured I²C bus.
     Wire.begin(kI2cSdaPin, kI2cSclPin);

@@ -322,6 +322,7 @@ void WebServer::begin()
                    }
 
                    // update() restarts the device, once this response has been sent.
+                   DeviceSerial.println("Firmware upload completed; scheduling software restart.");
                    firmwareUploadRequest_ = nullptr;
                    restartPending_ = true;
                    restartRequestedMs_ = millis();

@@ -10,11 +10,10 @@ public:
     static constexpr const char *kConfigPath = "/config.txt";
     static constexpr const char *kHistoryPath = "/battery_voltage_history.csv";
     static constexpr const char *kOldHistoryPath = "/battery_voltage_history.1.csv";
+    static constexpr const char *kHistoryTempPath = "/battery_voltage_history.tmp";
     static constexpr const char *kBatteryConfigPath = "/battery_config.json";
 
-    // Two files of this size fit in the 1000 KB partition, with room for the settings.
-    // Each holds about a month of samples for 7 batteries, every 15 minutes.
-    static constexpr size_t kMaxHistoryFileBytes = 384UL * 1024UL;
+    static constexpr uint8_t kMaxHistoryLogs = 20;
 
     struct BatteryLog
     {
@@ -34,6 +33,8 @@ public:
     bool begin();
     bool isReady() const;
     bool appendVoltageHistory(const BatteryLog &log);
+    bool readNextVoltageLogAfter(uint32_t timestamp, uint32_t &logTimestamp,
+                                 float voltages[kBatteryCount]) const;
     size_t readVoltageHistoryAfter(uint32_t timestamp, uint8_t batteryIndex,
                                    VoltageHistorySample *samples, size_t capacity) const;
     void writeVoltageHistoryJson(Print &output, uint8_t batteryIndex) const;
@@ -50,9 +51,10 @@ private:
 
     bool writeFile(const String &path, const String &content, bool append = false) const;
     String readFile(const String &path) const;
+    bool recoverHistoryTempFile() const;
+    bool rewriteRecentHistory(const String &newRows) const;
     bool ensureConfigFile() const;
     bool ensureHistoryFile() const;
-    bool rotateHistoryIfFull(size_t bytesToAdd) const;
     void appendVoltageHistoryJson(Print &output, const String &path, uint8_t batteryIndex, bool &firstSample) const;
     bool ensureBatteryConfigFile() const;
     String trim(const String &value) const;
