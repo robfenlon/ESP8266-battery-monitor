@@ -33,6 +33,21 @@ export interface VoltageHistory {
   samples: VoltageHistorySample[];
 }
 
+export interface DeviceLogEntry {
+  /** Milliseconds since device boot. */
+  uptimeMs: number;
+  /** Unix epoch seconds, or null if the device clock was not set. */
+  timestamp: number | null;
+  message: string;
+}
+
+export interface DeviceLogs {
+  retentionMinutes: number;
+  maxEntries: number;
+  logs: DeviceLogEntry[];
+  clockSet: boolean;
+}
+
 export const errorMessage = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 
@@ -48,6 +63,14 @@ export const fetchVoltageHistory = async (index: number): Promise<VoltageHistory
   const response = await fetch(`/batteryVoltageHistory?index=${index}`);
   if (!response.ok) {
     throw new Error(`Failed to fetch voltage history: ${response.status} ${response.statusText}`);
+  }
+  return response.json();
+};
+
+export const fetchDeviceLogs = async (): Promise<DeviceLogs> => {
+  const response = await fetch('/deviceLogs');
+  if (!response.ok) {
+    throw new Error(`Failed to fetch device logs: ${response.status} ${response.statusText}`);
   }
   return response.json();
 };

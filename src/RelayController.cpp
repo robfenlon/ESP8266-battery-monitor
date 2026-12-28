@@ -1,4 +1,5 @@
 #include "RelayController.h"
+#include "SerialLog.h"
 #include "Battery.h"
 
 namespace
@@ -92,13 +93,13 @@ void RelayController::updateAutoMode(const Battery *batteries)
     {
         if (selectChargingBatteryIndex(nextIndex))
         {
-            Serial.printf("Auto mode switched to battery %u.\n", nextIndex);
+            DeviceSerial.printf("Auto mode switched to battery %u.\n", nextIndex);
         }
     }
     else if (rotationDue)
     {
         lastRotationMs_ = millis();
-        Serial.println("Auto mode: no other connected battery to switch to.");
+        DeviceSerial.println("Auto mode: no other connected battery to switch to.");
     }
 }
 
@@ -126,14 +127,14 @@ bool RelayController::begin(TwoWire &wire)
         !writeRegister(kIODIRA, 0x00) ||
         !writeRegister(kIODIRB, 0x00))
     {
-        Serial.println("MCP23017 initialization failed");
+        DeviceSerial.println("MCP23017 initialization failed");
         return false;
     }
 
     initialized_ = true;
     // The charger may have been on, or cooling down, just before a reboot.
     startCooldown();
-    Serial.println("MCP23017 ready");
+    DeviceSerial.println("MCP23017 ready");
     return true;
 }
 

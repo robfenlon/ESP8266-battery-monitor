@@ -1,0 +1,4 @@
+[functions.ingest-battery-telemetry]
+# Device auth is enforced in the function via the per-device x-device-token.
+# Publishable API keys are not JWTs, so do not use gateway JWT verification here.
+verify_jwt = false

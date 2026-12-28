@@ -1,4 +1,5 @@
 #include "FileManager.h"
+#include "SerialLog.h"
 #include <LittleFS.h>
 #if defined(ESP8266)
 #include <flash_hal.h>
@@ -60,16 +61,16 @@ bool FileManager::begin()
     {
         if (isLittleFsPartitionBlank())
         {
-            Serial.println("LittleFS partition is blank; formatting...");
+            DeviceSerial.println("LittleFS partition is blank; formatting...");
             if (!LittleFS.format() || !LittleFS.begin())
             {
-                Serial.println("LittleFS format or mount failed");
+                DeviceSerial.println("LittleFS format or mount failed");
                 return false;
             }
         }
         else
         {
-            Serial.println("LittleFS mount failed on non-blank partition; refusing to format to preserve data");
+            DeviceSerial.println("LittleFS mount failed on non-blank partition; refusing to format to preserve data");
             return false;
         }
     }
@@ -82,7 +83,7 @@ bool FileManager::begin()
     FSInfo fsInfo;
     if (LittleFS.info(fsInfo))
     {
-        Serial.printf("LittleFS ready: %u bytes used of %u\n", fsInfo.usedBytes, fsInfo.totalBytes);
+        DeviceSerial.printf("LittleFS ready: %u bytes used of %u\n", fsInfo.usedBytes, fsInfo.totalBytes);
     }
     return true;
 }
@@ -114,6 +115,61 @@ bool FileManager::appendVoltageHistory(const BatteryLog &log)
         return true;
     }
     return rotateHistoryIfFull(sampleRows.length()) && writeFile(kHistoryPath, sampleRows, true);
+}
+
+size_t FileManager::readVoltageHistoryAfter(uint32_t timestamp, uint8_t batteryIndex,
+                                            VoltageHistorySample *samples, size_t capacity) const
+{
+    if (!isReady() || samples == nullptr || capacity == 0)
+    {
+        return 0;
+    }
+
+    size_t count = 0;
+    const String paths[] = {kOldHistoryPath, kHistoryPath};
+    for (const String &path : paths)
+    {
+        File file = LittleFS.open(path, "r");
+        if (!file)
+        {
+            continue;
+        }
+
+        while (file.available() && count < capacity)
+        {
+            String row = file.readStringUntil('\n');
+            row.trim();
+            const int firstComma = row.indexOf(',');
+            const int secondComma = firstComma < 0 ? -1 : row.indexOf(',', firstComma + 1);
+            if (firstComma < 0 || secondComma < 0)
+            {
+                continue;
+            }
+
+            const uint32_t rowTimestamp = static_cast<uint32_t>(row.substring(0, firstComma).toInt());
+            const int rowBatteryIndex = row.substring(firstComma + 1, secondComma).toInt();
+            const float voltage = row.substring(secondComma + 1).toFloat();
+            if (rowTimestamp == 0 || rowBatteryIndex < 1 || rowBatteryIndex > kBatteryCount ||
+                isnan(voltage) || voltage < 2.0f ||
+                rowTimestamp < timestamp ||
+                (rowTimestamp == timestamp && rowBatteryIndex <= batteryIndex))
+            {
+                continue;
+            }
+
+            samples[count].timestamp = rowTimestamp;
+            samples[count].batteryIndex = static_cast<uint8_t>(rowBatteryIndex);
+            samples[count].voltage = voltage;
+            ++count;
+        }
+
+        file.close();
+        if (count == capacity)
+        {
+            break;
+        }
+    }
+    return count;
 }
 
 void FileManager::writeVoltageHistoryJson(Print &output, uint8_t batteryIndex) const
@@ -185,7 +241,7 @@ bool FileManager::rotateHistoryIfFull(size_t bytesToAdd) const
         // Replaces the previous old file.
         if (!LittleFS.rename(kHistoryPath, kOldHistoryPath))
         {
-            Serial.println("Failed to rotate the voltage history");
+            DeviceSerial.println("Failed to rotate the voltage history");
             return false;
         }
     }
@@ -267,7 +323,7 @@ void FileManager::listRoot() const
     Dir root = LittleFS.openDir("/");
     while (root.next())
     {
-        Serial.println(root.fileName());
+        DeviceSerial.println(root.fileName());
     }
 }
 
@@ -276,7 +332,7 @@ bool FileManager::writeFile(const String &path, const String &content, bool appe
     File file = LittleFS.open(path, append ? "a" : "w");
     if (!file)
     {
-        Serial.println("Failed to open file for writing: " + path);
+        DeviceSerial.println("Failed to open file for writing: " + path);
         return false;
     }
 

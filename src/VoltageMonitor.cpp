@@ -1,4 +1,5 @@
 #include "VoltageMonitor.h"
+#include "SerialLog.h"
 
 #include <Arduino.h>
 #include <math.h>
@@ -15,13 +16,13 @@ void VoltageMonitor::begin(TwoWire &wire)
         initialized_[i] = ads_[i].begin(kAdsAddresses[i], &wire);
         if (!initialized_[i])
         {
-            Serial.printf("Failed to find ADS1115 at 0x%02X\n", kAdsAddresses[i]);
+            DeviceSerial.printf("Failed to find ADS1115 at 0x%02X\n", kAdsAddresses[i]);
             continue;
         }
 
         ads_[i].setGain(GAIN_ONE);
     ads_[i].setDataRate(RATE_ADS1115_128SPS);
-        Serial.printf("ADS1115 ready at 0x%02X\n", kAdsAddresses[i]);
+        DeviceSerial.printf("ADS1115 ready at 0x%02X\n", kAdsAddresses[i]);
     }
 }
 

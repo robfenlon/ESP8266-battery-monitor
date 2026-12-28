@@ -22,11 +22,20 @@ public:
         float voltage[kBatteryCount];
     };
 
+    struct VoltageHistorySample
+    {
+        uint32_t timestamp;
+        uint8_t batteryIndex; // 1-based, matching the public device API.
+        float voltage;
+    };
+
     FileManager();
 
     bool begin();
     bool isReady() const;
     bool appendVoltageHistory(const BatteryLog &log);
+    size_t readVoltageHistoryAfter(uint32_t timestamp, uint8_t batteryIndex,
+                                   VoltageHistorySample *samples, size_t capacity) const;
     void writeVoltageHistoryJson(Print &output, uint8_t batteryIndex) const;
     bool saveConfig(const String &key, const String &value);
     String readConfig(const String &key) const;

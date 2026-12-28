@@ -8,8 +8,10 @@
 #include <time.h>
 
 #include "Battery.h"
+#include "CloudSync.h"
 #include "FileManager.h"
 #include "RelayController.h"
+#include "SerialLog.h"
 #include "VoltageMonitor.h"
 #include "WebServer.h"
 
@@ -26,6 +28,7 @@ Battery batteries[kBatteryCount] = {
 };
 FileManager fileManager;
 WebServer webServer(relayController, batteries, fileManager);
+CloudSync cloudSync(fileManager, relayController);
 
 constexpr uint32_t kSampleIntervalMs = 15UL * 60UL * 1000UL;
 constexpr uint32_t kAdcCaptureIntervalMs = 1000UL;
@@ -52,7 +55,7 @@ void saveRotationElapsed()
 
 void setup()
 {
-    Serial.begin(115200);
+    DeviceSerial.begin(115200);
 
     // Both ADS1115s and the MCP23017 share the board's configured I²C bus.
     Wire.begin(kI2cSdaPin, kI2cSclPin);
@@ -61,7 +64,7 @@ void setup()
     voltageMonitor.begin(Wire);
     if (!relayController.begin(Wire))
     {
-        Serial.println("Relay outputs remain unavailable; charger control is disabled.");
+        DeviceSerial.println("Relay outputs remain unavailable; charger control is disabled.");
     }
 
     captureBatteryReadings();
@@ -92,6 +95,7 @@ void setup()
     lastSavedBatteryIndex = relayController.chargingBatteryIndex();
 
     webServer.begin();
+    cloudSync.begin();
 
     lastSampleTimestamp = millis();
     lastAdcCaptureTimestamp = millis();
@@ -101,6 +105,7 @@ void loop()
 {
     relayController.update(batteries);
     webServer.update();
+    cloudSync.update();
 
     const uint8_t currentBatteryIndex = relayController.chargingBatteryIndex();
     if (currentBatteryIndex != lastSavedBatteryIndex)
@@ -129,7 +134,7 @@ void loop()
         // Without WiFi at startup, the clock is not set, so readings would get a wrong time.
         if (time(nullptr) < kEarliestValidTime)
         {
-            Serial.println("Clock not set; voltage history not saved");
+            DeviceSerial.println("Clock not set; voltage history not saved");
             return;
         }
 

@@ -11,6 +11,7 @@
 #include <time.h>
 #include "RelayController.h"
 #include "FileManager.h"
+#include "SerialLog.h"
 
 namespace
 {
@@ -133,7 +134,7 @@ void WebServer::begin()
 
     if (!WiFi.config(localIp, gateway, subnet))
     {
-        Serial.println("STA Failed to configure");
+        DeviceSerial.println("STA Failed to configure");
     }
 
 #if defined(ESP8266)
@@ -287,6 +288,12 @@ void WebServer::begin()
                    fileManager_.writeVoltageHistoryJson(*response, batteryIndex);
                    request->send(response); });
 
+    server_.on("/deviceLogs", HTTP_GET, [](AsyncWebServerRequest *request)
+               {
+                   AsyncResponseStream *response = request->beginResponseStream("application/json");
+                   DeviceSerial.writeRecentJson(*response);
+                   request->send(response); });
+
     server_.on("/update", HTTP_POST,
                [this](AsyncWebServerRequest *request)
                {
@@ -406,17 +413,17 @@ void WebServer::begin()
 
 void WebServer::startNetworkServices()
 {
-    Serial.print("WiFi connected: ");
-    Serial.println(WiFi.localIP());
+    DeviceSerial.print("WiFi connected: ");
+    DeviceSerial.println(WiFi.localIP());
 
     if (!MDNS.begin(WIFI_HOSTNAME))
     {
-        Serial.println("Error setting up mDNS responder!");
+        DeviceSerial.println("Error setting up mDNS responder!");
     }
     else
     {
         MDNS.addService("http", "tcp", 80);
-        Serial.printf("mDNS ready: http://%s.local\n", WIFI_HOSTNAME);
+        DeviceSerial.printf("mDNS ready: http://%s.local\n", WIFI_HOSTNAME);
     }
 
     server_.begin();
