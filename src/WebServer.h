@@ -32,12 +32,16 @@ private:
     String firmwareUploadError_;
 
     bool networkStarted_ = false;
+    uint32_t lastNtpAttemptMs_ = 0;
+    bool clockSyncReported_ = false;
 
     static constexpr uint32_t kRestartDelayMs = 1000;
     bool restartPending_ = false;
     uint32_t restartRequestedMs_ = 0;
 
     void startNetworkServices();
+    void requestTimeSync();
+    void updateTimeSync();
     bool isUpdatingFirmware() const;
     void cancelFirmwareUpload();
 

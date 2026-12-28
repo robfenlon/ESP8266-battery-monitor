@@ -33,6 +33,9 @@ size_t getMaximumUpdateSize()
     return UPDATE_SIZE_UNKNOWN;
 #endif
 }
+
+constexpr time_t kEarliestValidTime = 1704067200; // 2024-01-01
+constexpr uint32_t kNtpRetryIntervalMs = 60UL * 1000UL;
 }
 
 WebServer::WebServer(RelayController &relayController, Battery *batteries, FileManager &fileManager)
@@ -132,7 +135,8 @@ void WebServer::begin()
     const IPAddress gateway(WIFI_GATEWAY);
     const IPAddress subnet(WIFI_SUBNET);
 
-    if (!WiFi.config(localIp, gateway, subnet))
+    const IPAddress secondaryDns(8, 8, 8, 8);
+    if (!WiFi.config(localIp, gateway, subnet, gateway, secondaryDns))
     {
         DeviceSerial.println("STA Failed to configure");
     }
@@ -144,7 +148,6 @@ void WebServer::begin()
 #endif
 
     WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-    configTime(0, 0, "pool.ntp.org", "time.nist.gov");
 
     server_.on("/data", HTTP_GET, [this](AsyncWebServerRequest *request)
                { request->send(200, "application/json", getApplicationJson()); });
@@ -416,6 +419,8 @@ void WebServer::startNetworkServices()
     DeviceSerial.print("WiFi connected: ");
     DeviceSerial.println(WiFi.localIP());
 
+    requestTimeSync();
+
     if (!MDNS.begin(WIFI_HOSTNAME))
     {
         DeviceSerial.println("Error setting up mDNS responder!");
@@ -460,7 +465,36 @@ void WebServer::update()
         return;
     }
 
+    updateTimeSync();
+
 #if defined(ESP8266)
     MDNS.update();
 #endif
+}
+
+void WebServer::requestTimeSync()
+{
+    // Start SNTP only after Wi-Fi is associated and has its configured DNS servers.
+    configTime(0, 0, "time.cloudflare.com", "pool.ntp.org", "time.nist.gov");
+    lastNtpAttemptMs_ = millis();
+    DeviceSerial.printf("NTP sync requested (WiFi status %d).\n", static_cast<int>(WiFi.status()));
+}
+
+void WebServer::updateTimeSync()
+{
+    const time_t now = time(nullptr);
+    if (now >= kEarliestValidTime)
+    {
+        if (!clockSyncReported_)
+        {
+            clockSyncReported_ = true;
+            DeviceSerial.printf("System clock synchronized: epoch %lu.\n", static_cast<unsigned long>(now));
+        }
+        return;
+    }
+
+    if (WiFi.status() == WL_CONNECTED && millis() - lastNtpAttemptMs_ >= kNtpRetryIntervalMs)
+    {
+        requestTimeSync();
+    }
 }
