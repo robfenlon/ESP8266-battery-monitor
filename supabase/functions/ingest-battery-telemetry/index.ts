@@ -9,6 +9,7 @@ const corsHeaders = {
 const jsonHeaders = { ...corsHeaders, "Content-Type": "application/json" };
 const maxBodyBytes = 16_384;
 const maxSamples = 24;
+const retentionWindowMs = 30 * 24 * 60 * 60 * 1000;
 
 function response(status: number, message: string): Response {
   return new Response(JSON.stringify({ error: message }), { status, headers: jsonHeaders });
@@ -96,20 +97,27 @@ Deno.serve(async (request: Request): Promise<Response> => {
     return response(401, "Invalid device credentials");
   }
 
+  let acceptedSamples = 0;
   if (samples.length > 0) {
-    const rows = samples.map((sample) => ({
+    const cutoffMs = Date.now() - retentionWindowMs;
+    const retainedSamples = samples.filter((sample) => (sample.timestamp as number) * 1000 >= cutoffMs);
+    acceptedSamples = retainedSamples.length;
+    const rows = retainedSamples.map((sample) => ({
       device_id: device.id,
       battery_index: sample.batteryIndex,
       sampled_at: new Date((sample.timestamp as number) * 1000).toISOString(),
       voltage: sample.voltage,
     }));
-    const { error } = await supabase
-      .from("battery_voltage_samples")
-      .upsert(rows, { onConflict: "device_id,battery_index,sampled_at", ignoreDuplicates: true });
-    if (error) {
-      console.error("Voltage sample write failed", error.message);
-      return response(500, "Could not store voltage samples");
+    if (rows.length > 0) {
+      const { error } = await supabase
+        .from("battery_voltage_samples")
+        .upsert(rows, { onConflict: "device_id,battery_index,sampled_at", ignoreDuplicates: true });
+      if (error) {
+        console.error("Voltage sample write failed", error.message);
+        return response(500, "Could not store voltage samples");
+      }
     }
+
   }
 
   const observedAt = new Date((payload.observedAt as number) * 1000).toISOString();
@@ -125,7 +133,7 @@ Deno.serve(async (request: Request): Promise<Response> => {
     return response(500, "Could not store device status");
   }
 
-  return new Response(JSON.stringify({ acceptedSamples: samples.length }), {
+  return new Response(JSON.stringify({ acceptedSamples }), {
     status: 200,
     headers: jsonHeaders,
   });

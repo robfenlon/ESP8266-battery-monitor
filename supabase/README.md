@@ -4,9 +4,9 @@ The ESP8266 keeps LittleFS as its local source of truth and sends retained CSV s
 
 ## 1. Apply the migration
 
-Link the Supabase CLI to the existing project and apply `migrations/202612280001_battery_telemetry.sql`. Configure Edge Function secrets `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` through Supabase's secret manager. The service-role key is server-only and must never be copied into firmware, browser code, source control, or an external application.
+Link the Supabase CLI to the existing project and apply the migrations with `supabase db push`. The first migration creates the schema; the second enables a scheduled cleanup that deletes voltage samples older than 30 days every 15 minutes. It also adds a timestamp index so cleanup can find expired records efficiently. Configure Edge Function secrets `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` through Supabase's secret manager. The service-role key is server-only and must never be copied into firmware, browser code, source control, or an external application.
 
-Deploy `functions/ingest-battery-telemetry`. Use the project publishable key (`sb_publishable_...`) as the `apikey` header value. Do not use a secret key (`sb_secret_...`) in firmware. This function validates its own per-device `x-device-token`; it does not use Supabase user JWTs for device authentication. The `supabase/config.toml` setting disables gateway JWT verification for this function only. Keep the token secret and rotate it if exposed.
+Deploy `functions/ingest-battery-telemetry` with `supabase functions deploy ingest-battery-telemetry`. Use the project publishable key (`sb_publishable_...`) as the `apikey` header value. Do not use a secret key (`sb_secret_...`) in firmware. This function validates its own per-device `x-device-token`; it does not use Supabase user JWTs for device authentication. The `supabase/config.toml` setting disables gateway JWT verification for this function only. Keep the token secret and rotate it if exposed. The function also declines to insert submitted samples older than 30 days, so a first-device backfill cannot temporarily repopulate expired history.
 
 ## 2. Create a device and authorize a user
 
@@ -57,5 +57,6 @@ const { data: status, error: statusError } = await supabase
 ## Operational notes
 
 - LittleFS retains only its current and previous bounded history files. Cloud outages longer than the local retention window can lose samples before upload; existing history backfill starts on first configured sync.
+- Supabase retains voltage sample rows for 30 days. A database cron job prunes older rows every 15 minutes; the ingestion function also excludes out-of-window samples from backfill. The latest selected-battery status row is not historical and is kept as the current status.
 - Selected battery is a latest reported observation. It is not a remote desired state, and external applications cannot command the charger.
 - Use Supabase Auth for client reads. Do not grant public/anonymous access to telemetry tables. Device upload credentials authenticate ingestion only and do not authorize client reads.
