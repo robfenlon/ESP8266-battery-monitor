@@ -8,9 +8,8 @@
 #define SUPABASE_DEVICE_TOKEN "REPLACE_WITH_A_RANDOM_32_BYTE_OR_LONGER_TOKEN"
 
 // PEM root CA trusted by the Supabase Edge Function certificate chain.
-// Use a raw string literal with actual line breaks; keep it current with the TLS provider's CA chain.
-#define SUPABASE_ROOT_CA R"SUPABASE_CA(
------BEGIN CERTIFICATE-----
-REPLACE_WITH_ROOT_CA_PEM_CONTENT
------END CERTIFICATE-----
-)SUPABASE_CA"
+// Store PEM lines as escaped C-string fragments so this remains a valid macro.
+#define SUPABASE_ROOT_CA \
+	"-----BEGIN CERTIFICATE-----\n" \
+	"REPLACE_WITH_ROOT_CA_PEM_CONTENT\n" \
+	"-----END CERTIFICATE-----\n"
