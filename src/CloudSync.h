@@ -14,8 +14,8 @@ public:
 
 private:
     static constexpr uint8_t kBatchSize = 24;
-    static constexpr uint32_t kUploadIntervalMs = 15000UL;
-    static constexpr uint32_t kStatusHeartbeatMs = 5UL * 60UL * 1000UL;
+    static constexpr uint32_t kUploadIntervalMs = 15UL * 60UL * 1000UL;
+    static constexpr uint32_t kStatusHeartbeatMs = kUploadIntervalMs;
     static constexpr uint32_t kCheckpointEveryBatches = 8;
 
     FileManager &fileManager_;

@@ -30,7 +30,7 @@ If `digest` is unavailable in the SQL editor, enable the `pgcrypto` extension fr
 
 Copy the Supabase definitions from `src/secrets.example.h` into the ignored `src/secrets.h`; preserve the existing Wi-Fi settings there. Fill in the project URL, publishable key (`sb_publishable_...`), device UUID, per-device random token, and a valid PEM root CA for the Edge Function HTTPS certificate. Use a multiline C++ raw string literal for the CA. Do not use insecure TLS mode or install a secret key (`sb_secret_...`) or service-role key in the device.
 
-Build and flash the firmware. Once Wi-Fi and NTP are available, it uploads at most 24 samples per request every 15 seconds. It uploads current selected-battery state even when there are no new history samples. Local monitoring/history continues when cloud settings are empty or the cloud is unavailable. The persistent cursor is checkpointed every eight successful non-empty batches; a reboot may therefore resend recent samples, which the database accepts idempotently.
+Build and flash the firmware. Once Wi-Fi and NTP are available, it checks for Supabase work every 15 minutes, matching the local voltage-history sampling interval, and uploads at most 24 samples per request. Current selected-battery state is included with an upload when history is pending, when the selection changes, or at the 15-minute status heartbeat. Local monitoring/history continues when cloud settings are empty or the cloud is unavailable. The persistent cursor is checkpointed every eight successful non-empty batches; a reboot may therefore resend recent samples, which the database accepts idempotently.
 
 The `cloud_history_cursor` key in LittleFS config stores the timestamp and 1-based battery index as one comma-separated value. To intentionally repeat a complete retained-history backfill, remove that key from the device config while it is powered down, then reboot. Do not erase LittleFS just to reset cloud sync.
 
@@ -56,7 +56,6 @@ const { data: status, error: statusError } = await supabase
 
 ## Operational notes
 
-- This board is configured as an ESP8266 D1, despite the workspace name. Validate HTTPS heap use and the chosen root CA against the actual Supabase endpoint. The sync has a 3-second HTTP timeout and runs periodically from the main loop, so check relay timing with cloud connectivity enabled.
 - LittleFS retains only its current and previous bounded history files. Cloud outages longer than the local retention window can lose samples before upload; existing history backfill starts on first configured sync.
 - Selected battery is a latest reported observation. It is not a remote desired state, and external applications cannot command the charger.
 - Use Supabase Auth for client reads. Do not grant public/anonymous access to telemetry tables. Device upload credentials authenticate ingestion only and do not authorize client reads.
