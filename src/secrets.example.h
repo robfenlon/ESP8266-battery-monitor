@@ -1,7 +1,7 @@
 #pragma once
 
 // Copy these Supabase definitions into the ignored src/secrets.h used by the firmware.
-// Never put a Supabase service-role key here. The anon key is public; device token is scoped to one device.
+// Never put a Supabase secret/service-role key here. The publishable key is public; device token is scoped to one device.
 #define SUPABASE_URL "https://YOUR_PROJECT_REF.supabase.co"
 #define SUPABASE_PUBLISHABLE_KEY "sb_publishable_YOUR_PROJECT_KEY"
 #define SUPABASE_DEVICE_ID "00000000-0000-0000-0000-000000000000"

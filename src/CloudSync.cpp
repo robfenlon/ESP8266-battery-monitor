@@ -18,8 +18,8 @@
 #ifndef SUPABASE_URL
 #define SUPABASE_URL ""
 #endif
-#ifndef SUPABASE_ANON_KEY
-#define SUPABASE_ANON_KEY ""
+#ifndef SUPABASE_PUBLISHABLE_KEY
+#define SUPABASE_PUBLISHABLE_KEY ""
 #endif
 #ifndef SUPABASE_DEVICE_ID
 #define SUPABASE_DEVICE_ID ""
@@ -81,7 +81,7 @@ void CloudSync::begin()
 
 bool CloudSync::isConfigured() const
 {
-    return String(SUPABASE_URL).startsWith("https://") && String(SUPABASE_ANON_KEY).length() > 0 &&
+    return String(SUPABASE_URL).startsWith("https://") && String(SUPABASE_PUBLISHABLE_KEY).length() > 0 &&
            String(SUPABASE_DEVICE_ID).length() > 0 && String(SUPABASE_DEVICE_TOKEN).length() >= 32 &&
            String(SUPABASE_ROOT_CA).length() > 0;
 }
@@ -173,8 +173,7 @@ bool CloudSync::uploadBatch(uint32_t observedAt)
     }
 
     http.addHeader("Content-Type", "application/json");
-    http.addHeader("apikey", SUPABASE_ANON_KEY);
-    http.addHeader("Authorization", String("Bearer ") + SUPABASE_ANON_KEY);
+    http.addHeader("apikey", SUPABASE_PUBLISHABLE_KEY);
     http.addHeader("x-device-token", SUPABASE_DEVICE_TOKEN);
     const int status = http.POST(body);
     http.end();
