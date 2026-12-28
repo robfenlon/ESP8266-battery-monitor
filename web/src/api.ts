@@ -22,6 +22,17 @@ export interface DeviceData {
   relayReady: boolean;
 }
 
+export interface VoltageHistorySample {
+  /** Unix epoch seconds. */
+  timestamp: number;
+  voltage: number;
+}
+
+export interface VoltageHistory {
+  batteryIndex: number;
+  samples: VoltageHistorySample[];
+}
+
 export const errorMessage = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 
@@ -29,6 +40,14 @@ export const fetchDeviceData = async (): Promise<DeviceData> => {
   const response = await fetch('/data');
   if (!response.ok) {
     throw new Error(`Failed to fetch application data: ${response.status} ${response.statusText}`);
+  }
+  return response.json();
+};
+
+export const fetchVoltageHistory = async (index: number): Promise<VoltageHistory> => {
+  const response = await fetch(`/batteryVoltageHistory?index=${index}`);
+  if (!response.ok) {
+    throw new Error(`Failed to fetch voltage history: ${response.status} ${response.statusText}`);
   }
   return response.json();
 };

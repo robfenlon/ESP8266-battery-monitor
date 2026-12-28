@@ -91,12 +91,36 @@ const sendText = (res, status, text) => {
   res.end(text);
 };
 
+const getMockVoltageHistory = (index) => {
+  const battery = mockBatteries[index - 1];
+  if (battery.voltage === null || battery.voltage < 2) return { batteryIndex: index, samples: [] };
+
+  const now = Math.floor(Date.now() / 900_000) * 900;
+  const samples = [];
+  for (let step = 30 * 24 * 4; step >= 0; step--) {
+    const timestamp = now - step * 900;
+    const daysAgo = step / (24 * 4);
+    const drift = Math.sin(step / 170) * 0.18 + Math.sin(step / 37) * 0.035;
+    const slowDischarge = daysAgo * 0.003;
+    samples.push({ timestamp, voltage: Number((battery.voltage + drift - slowDischarge).toFixed(3)) });
+  }
+  return { batteryIndex: index, samples };
+};
+
 const routes = {
   'GET /data': (req, res) => {
     updateAutoMode();
     sendJson(res, getMockApplicationJson());
   },
   'GET /batteryVoltages': (req, res) => sendJson(res, generateMockVoltages()),
+  'GET /batteryVoltageHistory': (req, res, params) => {
+    const index = Number(params.get('index'));
+    if (!Number.isInteger(index) || index < 1 || index > mockBatteries.length) {
+      sendText(res, 404, 'Battery index out of range.');
+      return;
+    }
+    sendJson(res, getMockVoltageHistory(index));
+  },
   'GET /chargeBattery': (req, res) => sendText(res, 200, String(chargingBatteryIndex)),
 
   'POST /batteryName': (req, res, params) => {

@@ -116,6 +116,64 @@ bool FileManager::appendVoltageHistory(const BatteryLog &log)
     return rotateHistoryIfFull(sampleRows.length()) && writeFile(kHistoryPath, sampleRows, true);
 }
 
+void FileManager::writeVoltageHistoryJson(Print &output, uint8_t batteryIndex) const
+{
+    output.print("{\"batteryIndex\":");
+    output.print(batteryIndex);
+    output.print(",\"samples\":[");
+
+    bool firstSample = true;
+    if (isReady())
+    {
+        appendVoltageHistoryJson(output, kOldHistoryPath, batteryIndex, firstSample);
+        appendVoltageHistoryJson(output, kHistoryPath, batteryIndex, firstSample);
+    }
+
+    output.print("]}");
+}
+
+void FileManager::appendVoltageHistoryJson(Print &output, const String &path, uint8_t batteryIndex, bool &firstSample) const
+{
+    File file = LittleFS.open(path, "r");
+    if (!file)
+    {
+        return;
+    }
+
+    while (file.available())
+    {
+        String row = file.readStringUntil('\n');
+        row.trim();
+        const int firstComma = row.indexOf(',');
+        const int secondComma = firstComma < 0 ? -1 : row.indexOf(',', firstComma + 1);
+        if (firstComma < 0 || secondComma < 0)
+        {
+            continue; // Ignore the CSV header and malformed rows.
+        }
+
+        const int rowBatteryIndex = row.substring(firstComma + 1, secondComma).toInt();
+        if (rowBatteryIndex != batteryIndex)
+        {
+            continue;
+        }
+
+        const uint32_t timestamp = static_cast<uint32_t>(row.substring(0, firstComma).toInt());
+        const float voltage = row.substring(secondComma + 1).toFloat();
+        if (!firstSample)
+        {
+            output.print(',');
+        }
+        output.print("{\"timestamp\":");
+        output.print(timestamp);
+        output.print(",\"voltage\":");
+        output.print(voltage, 3);
+        output.print('}');
+        firstSample = false;
+    }
+
+    file.close();
+}
+
 bool FileManager::rotateHistoryIfFull(size_t bytesToAdd) const
 {
     File file = LittleFS.open(kHistoryPath, "r");

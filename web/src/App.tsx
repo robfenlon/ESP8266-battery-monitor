@@ -21,6 +21,7 @@ import { batteryName, nextBatteryIndex } from './battery';
 import { BatteryCard } from './components/BatteryCard';
 import { ChargerPanel } from './components/ChargerPanel';
 import { MaintenanceDrawer } from './components/MaintenanceDrawer';
+import { VoltageHistory } from './components/VoltageHistory';
 import { useFeedback } from './feedback';
 import { useDeviceData } from './useDeviceData';
 
@@ -181,6 +182,10 @@ export const App = () => {
                 );
               })}
             </Box>
+            <VoltageHistory
+              batteryNames={data.voltages.map((_, position) => batteryName(data, position))}
+              initialBatteryIndex={data.chargingBatteryIndex || 1}
+            />
           </>
         )}
         {!data && !failed && (

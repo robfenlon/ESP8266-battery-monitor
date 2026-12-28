@@ -27,6 +27,7 @@ public:
     bool begin();
     bool isReady() const;
     bool appendVoltageHistory(const BatteryLog &log);
+    void writeVoltageHistoryJson(Print &output, uint8_t batteryIndex) const;
     bool saveConfig(const String &key, const String &value);
     String readConfig(const String &key) const;
     bool saveBatteryConfigJson(const String &json);
@@ -43,6 +44,7 @@ private:
     bool ensureConfigFile() const;
     bool ensureHistoryFile() const;
     bool rotateHistoryIfFull(size_t bytesToAdd) const;
+    void appendVoltageHistoryJson(Print &output, const String &path, uint8_t batteryIndex, bool &firstSample) const;
     bool ensureBatteryConfigFile() const;
     String trim(const String &value) const;
     uint32_t currentTimestampSeconds() const;

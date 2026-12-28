@@ -246,6 +246,47 @@ void WebServer::begin()
                    const Battery &battery = batteries_[batteryIndex - 1];
                    request->send(200, "text/plain", battery.hasValidReading() ? String(battery.voltage(), 3) : "null"); });
 
+    server_.on("/batteryVoltageHistory", HTTP_GET, [this](AsyncWebServerRequest *request)
+               {
+                   const AsyncWebParameter *param = request->getParam("index");
+                   if (param == nullptr)
+                   {
+                       request->send(400, "text/plain", "Missing battery index.");
+                       return;
+                   }
+
+                   const String value = param->value();
+                   if (value.isEmpty())
+                   {
+                       request->send(400, "text/plain", "Invalid battery index.");
+                       return;
+                   }
+                   int batteryIndex = 0;
+                   for (size_t i = 0; i < value.length(); ++i)
+                   {
+                       if (value[i] < '0' || value[i] > '9')
+                       {
+                           request->send(400, "text/plain", "Invalid battery index.");
+                           return;
+                       }
+                       batteryIndex = batteryIndex * 10 + (value[i] - '0');
+                       if (batteryIndex > kBatteryCount)
+                       {
+                           request->send(404, "text/plain", "Battery index out of range.");
+                           return;
+                       }
+                   }
+
+                   if (batteryIndex < 1 || batteryIndex > kBatteryCount)
+                   {
+                       request->send(404, "text/plain", "Battery index out of range.");
+                       return;
+                   }
+
+                   AsyncResponseStream *response = request->beginResponseStream("application/json");
+                   fileManager_.writeVoltageHistoryJson(*response, batteryIndex);
+                   request->send(response); });
+
     server_.on("/update", HTTP_POST,
                [this](AsyncWebServerRequest *request)
                {
