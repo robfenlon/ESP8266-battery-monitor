@@ -66,14 +66,55 @@ const VoltageChart = ({ samples, range }: { samples: VoltageHistorySample[]; ran
   const xTicks = Array.from({ length: 5 }, (_, index) => xMin + ((xMax - xMin) * index) / 4);
   const maxGapSeconds = 45 * 60;
   const stride = Math.max(1, Math.ceil(filtered.length / 350));
-  const chartSamples = filtered.filter((_, index) => index % stride === 0 || index === filtered.length - 1);
+  const selectedIndices = new Set<number>();
+  for (let index = 0; index < filtered.length; index += stride) selectedIndices.add(index);
+  selectedIndices.add(filtered.length - 1);
+  for (let index = 1; index < filtered.length; index += 1) {
+    const changedState = (filtered[index - 1].activelyCharging === true) !==
+      (filtered[index].activelyCharging === true);
+    const gap = filtered[index].timestamp - filtered[index - 1].timestamp > maxGapSeconds;
+    if (changedState || gap) {
+      selectedIndices.add(index - 1);
+      selectedIndices.add(index);
+    }
+  }
+  const chartSamples = [...selectedIndices].sort((a, b) => a - b).map((index) => filtered[index]);
+  const paths: { d: string; color: string }[] = [];
   let path = '';
+  let pathColor = '';
+  const primaryColor = 'var(--mui-palette-primary-main)';
+  const chargingColor = 'var(--mui-palette-success-main)';
+  const flushPath = () => {
+    if (path) paths.push({ d: path, color: pathColor });
+    path = '';
+  };
   let previous: VoltageHistorySample | undefined;
   for (const sample of chartSamples) {
-    const startsNewSegment = !previous || sample.timestamp - previous.timestamp > maxGapSeconds;
-    path += `${startsNewSegment ? 'M' : 'L'} ${x(sample.timestamp).toFixed(1)} ${y(sample.voltage).toFixed(1)} `;
+    const point = `${x(sample.timestamp).toFixed(1)} ${y(sample.voltage).toFixed(1)}`;
+    const sampleColor = sample.activelyCharging === true ? chargingColor : primaryColor;
+    if (!previous || sample.timestamp - previous.timestamp > maxGapSeconds) {
+      flushPath();
+      pathColor = sampleColor;
+      path = `M ${point} `;
+      previous = sample;
+      continue;
+    }
+
+    const edgeColor = previous.activelyCharging === true && sample.activelyCharging === true
+      ? chargingColor
+      : primaryColor;
+    if (edgeColor !== pathColor) {
+      flushPath();
+      pathColor = edgeColor;
+      path = `M ${x(previous.timestamp).toFixed(1)} ${y(previous.voltage).toFixed(1)} `;
+    }
+    path += `L ${point} `;
     previous = sample;
   }
+  flushPath();
+  const markerSamples = filtered.length <= 80
+    ? chartSamples
+    : chartSamples.filter((sample) => sample.activelyCharging === true);
 
   const timeLabel = (timestamp: number) => {
     const date = new Date(timestamp * 1000);
@@ -84,6 +125,17 @@ const VoltageChart = ({ samples, range }: { samples: VoltageHistorySample[]; ran
 
   return (
     <Box sx={{ width: '100%', overflow: 'hidden' }}>
+      <Stack direction="row" spacing={2} sx={{ alignItems: 'center', mb: 0.5 }}>
+        {[
+          { label: 'Not actively charging', color: 'var(--mui-palette-primary-main)' },
+          { label: 'Charger relay active', color: 'var(--mui-palette-success-main)' },
+        ].map((item) => (
+          <Stack key={item.label} direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
+            <Box aria-hidden="true" sx={{ width: 18, borderTop: `3px solid ${item.color}`, borderRadius: 2 }} />
+            <Typography variant="caption" color="text.secondary">{item.label}</Typography>
+          </Stack>
+        ))}
+      </Stack>
       <svg
         viewBox={`0 0 ${width} ${height}`}
         role="img"
@@ -106,10 +158,12 @@ const VoltageChart = ({ samples, range }: { samples: VoltageHistorySample[]; ran
             </text>
           </g>
         ))}
-        <path d={path} fill="none" stroke="var(--mui-palette-primary-main)" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
-        {filtered.length <= 80 && chartSamples.map((sample, index) => (
-          <circle key={`${sample.timestamp}-${index}`} cx={x(sample.timestamp)} cy={y(sample.voltage)} r="3.5" fill="var(--mui-palette-primary-main)" stroke="var(--mui-palette-background-paper)" strokeWidth="1.5">
-            <title>{`${formatDateTime(sample.timestamp)} · ${formatVoltage(sample.voltage)}`}</title>
+        {paths.map((item, index) => (
+          <path key={`history-segment-${index}`} d={item.d} fill="none" stroke={item.color} strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
+        ))}
+        {markerSamples.map((sample, index) => (
+          <circle key={`${sample.timestamp}-${index}`} cx={x(sample.timestamp)} cy={y(sample.voltage)} r="3.5" fill={sample.activelyCharging === true ? chargingColor : primaryColor} stroke="var(--mui-palette-background-paper)" strokeWidth="1.5">
+            <title>{`${formatDateTime(sample.timestamp)} · ${formatVoltage(sample.voltage)}${sample.activelyCharging === true ? ' · Charger relay active' : ''}`}</title>
           </circle>
         ))}
       </svg>

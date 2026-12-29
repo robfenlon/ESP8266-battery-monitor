@@ -157,7 +157,9 @@ bool CloudSync::uploadBatch(uint32_t observedAt)
     DeviceSerial.println("Supabase sync stage: reading local snapshot.");
     float voltages[kBatteryCount];
     uint32_t sampleTimestamp = 0;
-    if (!fileManager_.readNextVoltageLogAfter(cursorTimestamp_, sampleTimestamp, voltages))
+    uint8_t activelyChargingBatteryIndex = 0;
+    if (!fileManager_.readNextVoltageLogAfter(cursorTimestamp_, sampleTimestamp, voltages,
+                                              activelyChargingBatteryIndex))
     {
         DeviceSerial.println("Supabase sync stage: no pending snapshot.");
         return true;
@@ -169,6 +171,8 @@ bool CloudSync::uploadBatch(uint32_t observedAt)
     body += SUPABASE_DEVICE_ID;
     body += "\",\"selectedBatteryIndex\":";
     body += String(relayController_.chargingBatteryIndex());
+    body += ",\"activelyChargingBatteryIndex\":";
+    body += String(activelyChargingBatteryIndex);
     body += ",\"observedAt\":";
     body += String(observedAt);
     body += ",\"snapshot\":{\"timestamp\":";

@@ -26,6 +26,7 @@ public:
     struct BatteryLog
     {
         uint32_t timestamp;
+        uint8_t activelyChargingBatteryIndex; // 1-based when the charger relay is on; 0 otherwise.
         float voltage[kBatteryCount];
     };
 
@@ -34,6 +35,7 @@ public:
         uint32_t timestamp;
         uint8_t batteryIndex; // 1-based, matching the public device API.
         float voltage;
+        bool activelyCharging;
     };
 
     FileManager();
@@ -43,7 +45,8 @@ public:
     bool appendVoltageHistory(const BatteryLog &log);
     HistoryStorageUsage historyStorageUsage() const;
     bool readNextVoltageLogAfter(uint32_t timestamp, uint32_t &logTimestamp,
-                                 float voltages[kBatteryCount]) const;
+                                 float voltages[kBatteryCount],
+                                 uint8_t &activelyChargingBatteryIndex) const;
     size_t readVoltageHistoryAfter(uint32_t timestamp, uint8_t batteryIndex,
                                    VoltageHistorySample *samples, size_t capacity) const;
     void writeVoltageHistoryJson(Print &output, uint8_t batteryIndex) const;

@@ -109,7 +109,9 @@ bool FileManager::appendVoltageHistory(const BatteryLog &log)
         {
             continue;
         }
-        sampleRows += String(log.timestamp) + "," + String(i + 1) + "," + String(log.voltage[i], 3) + "\n";
+        const bool activelyCharging = log.activelyChargingBatteryIndex == i + 1;
+        sampleRows += String(log.timestamp) + "," + String(i + 1) + "," + String(log.voltage[i], 3) + "," +
+                  String(activelyCharging ? 1 : 0) + "\n";
     }
 
     if (sampleRows.isEmpty())
@@ -142,7 +144,8 @@ FileManager::HistoryStorageUsage FileManager::historyStorageUsage() const
 }
 
 bool FileManager::readNextVoltageLogAfter(uint32_t timestamp, uint32_t &logTimestamp,
-                                          float voltages[kBatteryCount]) const
+                                          float voltages[kBatteryCount],
+                                          uint8_t &activelyChargingBatteryIndex) const
 {
     if (!isReady() || voltages == nullptr)
     {
@@ -154,6 +157,7 @@ bool FileManager::readNextVoltageLogAfter(uint32_t timestamp, uint32_t &logTimes
         voltages[i] = NAN;
     }
     logTimestamp = 0;
+    activelyChargingBatteryIndex = 0;
 
     uint8_t slots[kHistorySegmentCount];
     const size_t segmentCount = getOrderedHistorySegments(slots, kHistorySegmentCount);
@@ -180,7 +184,9 @@ bool FileManager::readNextVoltageLogAfter(uint32_t timestamp, uint32_t &logTimes
 
             const uint32_t rowTimestamp = static_cast<uint32_t>(row.substring(0, firstComma).toInt());
             const int batteryIndex = row.substring(firstComma + 1, secondComma).toInt();
-            const float voltage = row.substring(secondComma + 1).toFloat();
+            const int thirdComma = row.indexOf(',', secondComma + 1);
+            const float voltage = row.substring(secondComma + 1, thirdComma < 0 ? row.length() : thirdComma).toFloat();
+            const bool activelyCharging = thirdComma >= 0 && row.substring(thirdComma + 1).toInt() != 0;
             if (rowTimestamp <= timestamp || batteryIndex < 1 || batteryIndex > kBatteryCount ||
                 isnan(voltage) || voltage < 2.0f)
             {
@@ -194,10 +200,15 @@ bool FileManager::readNextVoltageLogAfter(uint32_t timestamp, uint32_t &logTimes
                 {
                     voltages[i] = NAN;
                 }
+                activelyChargingBatteryIndex = 0;
             }
             if (rowTimestamp == logTimestamp)
             {
                 voltages[batteryIndex - 1] = voltage;
+                if (activelyCharging)
+                {
+                    activelyChargingBatteryIndex = static_cast<uint8_t>(batteryIndex);
+                }
             }
         }
         file.close();
@@ -321,7 +332,7 @@ bool FileManager::appendHistoryRow(const String &row) const
         {
             return false;
         }
-        const String header = "#segment," + String(sequence) + "\ntimestamp_s,battery_index,voltage_v\n";
+        const String header = "#segment," + String(sequence) + "\ntimestamp_s,battery_index,voltage_v,actively_charging\n";
         const bool headerWritten = fresh.print(header) == header.length();
         fresh.close();
         if (!headerWritten)
@@ -426,7 +437,9 @@ size_t FileManager::readVoltageHistoryAfter(uint32_t timestamp, uint8_t batteryI
 
             const uint32_t rowTimestamp = static_cast<uint32_t>(row.substring(0, firstComma).toInt());
             const int rowBatteryIndex = row.substring(firstComma + 1, secondComma).toInt();
-            const float voltage = row.substring(secondComma + 1).toFloat();
+            const int thirdComma = row.indexOf(',', secondComma + 1);
+            const float voltage = row.substring(secondComma + 1, thirdComma < 0 ? row.length() : thirdComma).toFloat();
+            const bool activelyCharging = thirdComma >= 0 && row.substring(thirdComma + 1).toInt() != 0;
             if (rowTimestamp == 0 || rowBatteryIndex < 1 || rowBatteryIndex > kBatteryCount ||
                 isnan(voltage) || voltage < 2.0f ||
                 rowTimestamp < timestamp ||
@@ -438,6 +451,7 @@ size_t FileManager::readVoltageHistoryAfter(uint32_t timestamp, uint8_t batteryI
             samples[count].timestamp = rowTimestamp;
             samples[count].batteryIndex = static_cast<uint8_t>(rowBatteryIndex);
             samples[count].voltage = voltage;
+            samples[count].activelyCharging = activelyCharging;
             ++count;
         }
 
@@ -498,7 +512,9 @@ void FileManager::appendVoltageHistoryJson(Print &output, const String &path, ui
         }
 
         const uint32_t timestamp = static_cast<uint32_t>(row.substring(0, firstComma).toInt());
-        const float voltage = row.substring(secondComma + 1).toFloat();
+        const int thirdComma = row.indexOf(',', secondComma + 1);
+        const float voltage = row.substring(secondComma + 1, thirdComma < 0 ? row.length() : thirdComma).toFloat();
+        const bool activelyCharging = thirdComma >= 0 && row.substring(thirdComma + 1).toInt() != 0;
         if (!firstSample)
         {
             output.print(',');
@@ -507,6 +523,8 @@ void FileManager::appendVoltageHistoryJson(Print &output, const String &path, ui
         output.print(timestamp);
         output.print(",\"voltage\":");
         output.print(voltage, 3);
+        output.print(",\"activelyCharging\":");
+        output.print(activelyCharging ? "true" : "false");
         output.print('}');
         firstSample = false;
     }

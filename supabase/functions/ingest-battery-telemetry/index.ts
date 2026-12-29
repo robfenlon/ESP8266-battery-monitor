@@ -64,6 +64,10 @@ Deno.serve(async (request: Request): Promise<Response> => {
       payload.snapshot.voltages.length !== 7 ||
       !Number.isInteger(payload.selectedBatteryIndex) ||
       (payload.selectedBatteryIndex as number) < 0 || (payload.selectedBatteryIndex as number) > 7 ||
+      (payload.activelyChargingBatteryIndex !== undefined &&
+        (!Number.isInteger(payload.activelyChargingBatteryIndex) ||
+          (payload.activelyChargingBatteryIndex as number) < 0 ||
+          (payload.activelyChargingBatteryIndex as number) > 7)) ||
       !Number.isInteger(payload.observedAt) || (payload.observedAt as number) < 1_704_067_200) {
     return response(400, "Invalid telemetry payload");
   }
@@ -106,6 +110,7 @@ Deno.serve(async (request: Request): Promise<Response> => {
       sampled_at: new Date(sampledAtMs).toISOString(),
       observed_at: new Date((payload.observedAt as number) * 1000).toISOString(),
       selected_battery_index: payload.selectedBatteryIndex,
+      actively_charging_battery_index: payload.activelyChargingBatteryIndex ?? 0,
       voltage_1: voltages[0],
       voltage_2: voltages[1],
       voltage_3: voltages[2],

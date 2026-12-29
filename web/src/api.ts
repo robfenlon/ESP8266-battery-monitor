@@ -26,6 +26,8 @@ export interface VoltageHistorySample {
   /** Unix epoch seconds. */
   timestamp: number;
   voltage: number;
+  /** True when the charger relay was on for this battery at sample time; absent on older firmware. */
+  activelyCharging?: boolean;
 }
 
 export interface VoltageHistory {

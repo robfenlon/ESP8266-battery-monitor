@@ -159,6 +159,9 @@ void loop()
 
         FileManager::BatteryLog log;
         log.timestamp = static_cast<uint32_t>(time(nullptr));
+        log.activelyChargingBatteryIndex = relayController.chargerEnabled()
+                               ? relayController.chargingBatteryIndex()
+                               : 0;
         uint8_t validSampleCount = 0;
         for (uint8_t i = 0; i < kBatteryCount; ++i)
         {
