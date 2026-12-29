@@ -119,7 +119,7 @@ const VoltageChart = ({ samples, range }: { samples: VoltageHistorySample[]; ran
 
 export const VoltageHistory = ({ batteryNames, initialBatteryIndex }: Props) => {
   const [batteryIndex, setBatteryIndex] = useState(initialBatteryIndex);
-  const [range, setRange] = useState<Range>('week');
+  const [range, setRange] = useState<Range>('day');
   const [samples, setSamples] = useState<VoltageHistorySample[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
