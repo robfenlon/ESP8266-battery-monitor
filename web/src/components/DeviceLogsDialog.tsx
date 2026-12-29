@@ -93,7 +93,7 @@ export const DeviceLogsDialog = ({ open, onClose }: Props) => {
           <Box>
             <Typography component="span" variant="h6" sx={{ fontWeight: 700 }}>Device logs</Typography>
             <Typography component="div" variant="body2" color="text.secondary">
-              Last 60 minutes · stored temporarily on the device
+              Latest 20 messages · persisted on the device until replaced
             </Typography>
           </Box>
           <Tooltip title="Refresh logs">
@@ -158,9 +158,9 @@ export const DeviceLogsDialog = ({ open, onClose }: Props) => {
           ) : !error ? (
             <Box sx={{ minHeight: 210, display: 'grid', placeItems: 'center', textAlign: 'center', px: 2 }}>
               <Box>
-                <Typography sx={{ fontWeight: 600 }}>No recent log messages</Typography>
+                <Typography sx={{ fontWeight: 600 }}>No stored log messages</Typography>
                 <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-                  New device messages will appear here. Logs are held in RAM and reset when the device restarts.
+                  New device messages will appear here and remain until newer messages replace them.
                 </Typography>
               </Box>
             </Box>

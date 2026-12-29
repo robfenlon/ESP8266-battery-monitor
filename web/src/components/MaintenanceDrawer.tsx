@@ -5,10 +5,12 @@ import Divider from '@mui/material/Divider';
 import Drawer from '@mui/material/Drawer';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import IconButton from '@mui/material/IconButton';
+import LinearProgress from '@mui/material/LinearProgress';
 import Stack from '@mui/material/Stack';
 import Switch from '@mui/material/Switch';
 import Typography from '@mui/material/Typography';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { errorMessage, fetchHistoryStorageUsage, type HistoryStorageUsage } from '../api';
 import { DeviceLogsDialog } from './DeviceLogsDialog';
 import { FirmwareUpload } from './FirmwareUpload';
 
@@ -29,6 +31,32 @@ export const MaintenanceDrawer = ({
   onOverrideChange,
 }: Props) => {
   const [logsOpen, setLogsOpen] = useState(false);
+  const [historyUsage, setHistoryUsage] = useState<HistoryStorageUsage | null>(null);
+  const [historyUsageError, setHistoryUsageError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const usage = await fetchHistoryStorageUsage();
+        if (!cancelled) {
+          setHistoryUsage(usage);
+          setHistoryUsageError(null);
+        }
+      } catch (cause: unknown) {
+        if (!cancelled) setHistoryUsageError(errorMessage(cause));
+      }
+    };
+    void load();
+    const intervalId = window.setInterval(() => void load(), 30000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+    };
+  }, [open]);
+
+  const formatKib = (bytes: number) => `${(bytes / 1024).toFixed(1)} KiB`;
 
   return (
     <>
@@ -62,6 +90,32 @@ export const MaintenanceDrawer = ({
                   />
                 }
               />
+            </Stack>
+
+            <Divider />
+            <Stack component="section" spacing={1}>
+              <Typography variant="subtitle1" component="h3" sx={{ fontWeight: 600 }}>
+                Battery history storage
+              </Typography>
+              {historyUsage ? (
+                <>
+                  <Typography variant="body2" color="text.secondary">
+                    {formatKib(historyUsage.usedBytes)} of {formatKib(historyUsage.capacityBytes)} used
+                  </Typography>
+                  <LinearProgress
+                    variant="determinate"
+                    value={historyUsage.capacityBytes > 0 ? Math.min(100, (historyUsage.usedBytes / historyUsage.capacityBytes) * 100) : 0}
+                    aria-label="Battery history storage used"
+                  />
+                </>
+              ) : (
+                <Typography variant="body2" color={historyUsageError ? 'error' : 'text.secondary'}>
+                  {historyUsageError ? `Storage usage unavailable: ${historyUsageError}` : 'Loading storage usage…'}
+                </Typography>
+              )}
+              <Typography variant="caption" color="text.secondary">
+                Oldest history is overwritten when the 750 KiB retention capacity is reached.
+              </Typography>
             </Stack>
 
             <Divider />

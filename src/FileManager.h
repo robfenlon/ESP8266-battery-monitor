@@ -13,7 +13,15 @@ public:
     static constexpr const char *kHistoryTempPath = "/battery_voltage_history.tmp";
     static constexpr const char *kBatteryConfigPath = "/battery_config.json";
 
-    static constexpr uint8_t kMaxHistoryLogs = 20;
+    static constexpr uint32_t kHistoryCapacityBytes = 750UL * 1024UL;
+    static constexpr uint8_t kHistorySegmentCount = 24;
+    static constexpr uint32_t kHistorySegmentCapacityBytes = kHistoryCapacityBytes / kHistorySegmentCount;
+
+    struct HistoryStorageUsage
+    {
+        uint32_t usedBytes;
+        uint32_t capacityBytes;
+    };
 
     struct BatteryLog
     {
@@ -33,6 +41,7 @@ public:
     bool begin();
     bool isReady() const;
     bool appendVoltageHistory(const BatteryLog &log);
+    HistoryStorageUsage historyStorageUsage() const;
     bool readNextVoltageLogAfter(uint32_t timestamp, uint32_t &logTimestamp,
                                  float voltages[kBatteryCount]) const;
     size_t readVoltageHistoryAfter(uint32_t timestamp, uint8_t batteryIndex,
@@ -52,7 +61,11 @@ private:
     bool writeFile(const String &path, const String &content, bool append = false) const;
     String readFile(const String &path) const;
     bool recoverHistoryTempFile() const;
-    bool rewriteRecentHistory(const String &newRows) const;
+    bool appendHistoryRows(const String &rows) const;
+    bool appendHistoryRow(const String &row) const;
+    uint32_t readHistorySegmentSequence(uint8_t slot) const;
+    size_t getOrderedHistorySegments(uint8_t *slots, size_t capacity) const;
+    void getHistorySegmentPath(uint8_t slot, char *path, size_t pathSize) const;
     bool ensureConfigFile() const;
     bool ensureHistoryFile() const;
     void appendVoltageHistoryJson(Print &output, const String &path, uint8_t batteryIndex, bool &firstSample) const;

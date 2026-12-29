@@ -121,6 +121,7 @@ const routes = {
     }
     sendJson(res, getMockVoltageHistory(index));
   },
+  'GET /historyStorage': (req, res) => sendJson(res, { usedBytes: 18240, capacityBytes: 750 * 1024 }),
   'GET /chargeBattery': (req, res) => sendText(res, 200, String(chargingBatteryIndex)),
 
   'POST /batteryName': (req, res, params) => {

@@ -116,7 +116,29 @@ bool FileManager::appendVoltageHistory(const BatteryLog &log)
     {
         return true;
     }
-    return rewriteRecentHistory(sampleRows);
+    return appendHistoryRows(sampleRows);
+}
+
+FileManager::HistoryStorageUsage FileManager::historyStorageUsage() const
+{
+    HistoryStorageUsage usage = {0, kHistoryCapacityBytes};
+    if (!isReady())
+    {
+        return usage;
+    }
+
+    for (uint8_t slot = 0; slot < kHistorySegmentCount; ++slot)
+    {
+        char path[40];
+        getHistorySegmentPath(slot, path, sizeof(path));
+        File file = LittleFS.open(path, "r");
+        if (file)
+        {
+            usage.usedBytes += file.size();
+            file.close();
+        }
+    }
+    return usage;
 }
 
 bool FileManager::readNextVoltageLogAfter(uint32_t timestamp, uint32_t &logTimestamp,
@@ -133,9 +155,12 @@ bool FileManager::readNextVoltageLogAfter(uint32_t timestamp, uint32_t &logTimes
     }
     logTimestamp = 0;
 
-    const String paths[] = {kOldHistoryPath, kHistoryPath};
-    for (const String &path : paths)
+    uint8_t slots[kHistorySegmentCount];
+    const size_t segmentCount = getOrderedHistorySegments(slots, kHistorySegmentCount);
+    for (size_t segment = 0; segment < segmentCount; ++segment)
     {
+        char path[40];
+        getHistorySegmentPath(slots[segment], path, sizeof(path));
         File file = LittleFS.open(path, "r");
         if (!file)
         {
@@ -219,125 +244,152 @@ bool FileManager::recoverHistoryTempFile() const
     return true;
 }
 
-bool FileManager::rewriteRecentHistory(const String &newRows) const
+bool FileManager::appendHistoryRows(const String &rows) const
 {
-    String retainedRows[kMaxHistoryLogs];
-    uint32_t retainedTimestamps[kMaxHistoryLogs] = {};
-    uint8_t retainedLogCount = 0;
-    const String paths[] = {kOldHistoryPath, kHistoryPath};
-
-    for (const String &path : paths)
+    unsigned int cursor = 0;
+    while (cursor < rows.length())
     {
-        File file = LittleFS.open(path, "r");
-        if (!file)
+        int end = rows.indexOf('\n', cursor);
+        if (end < 0)
+        {
+            end = rows.length();
+        }
+        String row = rows.substring(cursor, end);
+        cursor = end + 1;
+        row.trim();
+        const int firstComma = row.indexOf(',');
+        const int secondComma = firstComma < 0 ? -1 : row.indexOf(',', firstComma + 1);
+        if (firstComma < 0 || secondComma < 0)
         {
             continue;
         }
-
-        while (file.available())
+        const uint32_t timestamp = static_cast<uint32_t>(row.substring(0, firstComma).toInt());
+        const int batteryIndex = row.substring(firstComma + 1, secondComma).toInt();
+        const float voltage = row.substring(secondComma + 1).toFloat();
+        if (timestamp == 0 || batteryIndex < 1 || batteryIndex > kBatteryCount ||
+            isnan(voltage) || voltage < 2.0f)
         {
-            String row = file.readStringUntil('\n');
-            row.trim();
-            const int firstComma = row.indexOf(',');
-            const int secondComma = firstComma < 0 ? -1 : row.indexOf(',', firstComma + 1);
-            if (firstComma < 0 || secondComma < 0)
-            {
-                continue;
-            }
-
-            const uint32_t timestamp = static_cast<uint32_t>(row.substring(0, firstComma).toInt());
-            const int batteryIndex = row.substring(firstComma + 1, secondComma).toInt();
-            const float voltage = row.substring(secondComma + 1).toFloat();
-            if (timestamp == 0 || batteryIndex < 1 || batteryIndex > kBatteryCount ||
-                isnan(voltage) || voltage < 2.0f)
-            {
-                continue;
-            }
-
-            if (retainedLogCount == 0 || retainedTimestamps[retainedLogCount - 1] != timestamp)
-            {
-                if (retainedLogCount == kMaxHistoryLogs)
-                {
-                    for (uint8_t i = 1; i < kMaxHistoryLogs; ++i)
-                    {
-                        retainedRows[i - 1] = retainedRows[i];
-                        retainedTimestamps[i - 1] = retainedTimestamps[i];
-                    }
-                    retainedLogCount = kMaxHistoryLogs - 1;
-                }
-                retainedTimestamps[retainedLogCount] = timestamp;
-                retainedRows[retainedLogCount] = String();
-                ++retainedLogCount;
-            }
-
-            retainedRows[retainedLogCount - 1] += row + "\n";
+            continue;
         }
-        file.close();
-    }
-
-    if (!newRows.isEmpty())
-    {
-        unsigned int cursor = 0;
-        while (cursor < newRows.length())
+        if (!appendHistoryRow(row))
         {
-            int end = newRows.indexOf('\n', cursor);
-            if (end < 0)
-            {
-                end = newRows.length();
-            }
-            String row = newRows.substring(cursor, end);
-            cursor = end + 1;
-            const int comma = row.indexOf(',');
-            if (comma < 0)
-            {
-                continue;
-            }
-            const uint32_t timestamp = static_cast<uint32_t>(row.substring(0, comma).toInt());
-
-            if (retainedLogCount == 0 || retainedTimestamps[retainedLogCount - 1] != timestamp)
-            {
-                if (retainedLogCount == kMaxHistoryLogs)
-                {
-                    for (uint8_t i = 1; i < kMaxHistoryLogs; ++i)
-                    {
-                        retainedRows[i - 1] = retainedRows[i];
-                        retainedTimestamps[i - 1] = retainedTimestamps[i];
-                    }
-                    retainedLogCount = kMaxHistoryLogs - 1;
-                }
-                retainedTimestamps[retainedLogCount] = timestamp;
-                retainedRows[retainedLogCount] = String();
-                ++retainedLogCount;
-            }
-            retainedRows[retainedLogCount - 1] += row + "\n";
+            return false;
         }
-    }
-
-    String content = "timestamp_s,battery_index,voltage_v\n";
-    for (uint8_t i = 0; i < retainedLogCount; ++i)
-    {
-        content += retainedRows[i];
-    }
-    if (!writeFile(kHistoryTempPath, content, false))
-    {
-        return false;
-    }
-
-    if (LittleFS.exists(kHistoryPath) && !LittleFS.remove(kHistoryPath))
-    {
-        return false;
-    }
-    if (!LittleFS.rename(kHistoryTempPath, kHistoryPath))
-    {
-        DeviceSerial.println("Failed to replace the voltage-history cache file.");
-        return false;
-    }
-
-    if (LittleFS.exists(kOldHistoryPath))
-    {
-        LittleFS.remove(kOldHistoryPath);
     }
     return true;
+}
+
+bool FileManager::appendHistoryRow(const String &row) const
+{
+    uint8_t slots[kHistorySegmentCount];
+    const size_t count = getOrderedHistorySegments(slots, kHistorySegmentCount);
+    uint32_t sequence = count > 0 ? readHistorySegmentSequence(slots[count - 1]) : 0;
+    char path[40];
+    if (count > 0)
+    {
+        getHistorySegmentPath(slots[count - 1], path, sizeof(path));
+    }
+    else
+    {
+        sequence = 1;
+        getHistorySegmentPath(static_cast<uint8_t>(sequence % kHistorySegmentCount), path, sizeof(path));
+    }
+
+    File current = sequence > 0 ? LittleFS.open(path, "r") : File();
+    const bool currentValid = current && current.size() >= 1;
+    const size_t currentSize = currentValid ? current.size() : 0;
+    if (current)
+    {
+        current.close();
+    }
+
+    const bool needsNewSegment = !currentValid || currentSize + row.length() + 1 > kHistorySegmentCapacityBytes;
+    if (needsNewSegment)
+    {
+        if (currentValid)
+        {
+            ++sequence;
+        }
+        const uint8_t slot = static_cast<uint8_t>(sequence % kHistorySegmentCount);
+        getHistorySegmentPath(slot, path, sizeof(path));
+        if (LittleFS.exists(path) && !LittleFS.remove(path))
+        {
+            return false;
+        }
+        File fresh = LittleFS.open(path, "w");
+        if (!fresh)
+        {
+            return false;
+        }
+        const String header = "#segment," + String(sequence) + "\ntimestamp_s,battery_index,voltage_v\n";
+        const bool headerWritten = fresh.print(header) == header.length();
+        fresh.close();
+        if (!headerWritten)
+        {
+            return false;
+        }
+    }
+
+    File output = LittleFS.open(path, "a");
+    if (!output)
+    {
+        return false;
+    }
+    const bool written = output.print(row) == row.length() && output.print('\n') == 1;
+    output.close();
+    return written;
+}
+
+uint32_t FileManager::readHistorySegmentSequence(uint8_t slot) const
+{
+    char path[40];
+    getHistorySegmentPath(slot, path, sizeof(path));
+    File file = LittleFS.open(path, "r");
+    if (!file)
+    {
+        return 0;
+    }
+    String header = file.readStringUntil('\n');
+    file.close();
+    if (!header.startsWith("#segment,"))
+    {
+        return 0;
+    }
+    return static_cast<uint32_t>(header.substring(9).toInt());
+}
+
+size_t FileManager::getOrderedHistorySegments(uint8_t *slots, size_t capacity) const
+{
+    if (slots == nullptr || capacity == 0)
+    {
+        return 0;
+    }
+    uint32_t sequences[kHistorySegmentCount] = {};
+    size_t count = 0;
+    for (uint8_t slot = 0; slot < kHistorySegmentCount; ++slot)
+    {
+        const uint32_t sequence = readHistorySegmentSequence(slot);
+        if (sequence == 0)
+        {
+            continue;
+        }
+        size_t insertAt = count;
+        while (insertAt > 0 && sequences[insertAt - 1] > sequence)
+        {
+            sequences[insertAt] = sequences[insertAt - 1];
+            slots[insertAt] = slots[insertAt - 1];
+            --insertAt;
+        }
+        sequences[insertAt] = sequence;
+        slots[insertAt] = slot;
+        ++count;
+    }
+    return count < capacity ? count : capacity;
+}
+
+void FileManager::getHistorySegmentPath(uint8_t slot, char *path, size_t pathSize) const
+{
+    snprintf(path, pathSize, "/battery_history_%02u.csv", slot);
 }
 
 size_t FileManager::readVoltageHistoryAfter(uint32_t timestamp, uint8_t batteryIndex,
@@ -349,9 +401,12 @@ size_t FileManager::readVoltageHistoryAfter(uint32_t timestamp, uint8_t batteryI
     }
 
     size_t count = 0;
-    const String paths[] = {kOldHistoryPath, kHistoryPath};
-    for (const String &path : paths)
+    uint8_t slots[kHistorySegmentCount];
+    const size_t segmentCount = getOrderedHistorySegments(slots, kHistorySegmentCount);
+    for (size_t segment = 0; segment < segmentCount; ++segment)
     {
+        char path[40];
+        getHistorySegmentPath(slots[segment], path, sizeof(path));
         File file = LittleFS.open(path, "r");
         if (!file)
         {
@@ -404,8 +459,14 @@ void FileManager::writeVoltageHistoryJson(Print &output, uint8_t batteryIndex) c
     bool firstSample = true;
     if (isReady())
     {
-        appendVoltageHistoryJson(output, kOldHistoryPath, batteryIndex, firstSample);
-        appendVoltageHistoryJson(output, kHistoryPath, batteryIndex, firstSample);
+        uint8_t slots[kHistorySegmentCount];
+        const size_t segmentCount = getOrderedHistorySegments(slots, kHistorySegmentCount);
+        for (size_t segment = 0; segment < segmentCount; ++segment)
+        {
+            char path[40];
+            getHistorySegmentPath(slots[segment], path, sizeof(path));
+            appendVoltageHistoryJson(output, String(path), batteryIndex, firstSample);
+        }
     }
 
     output.print("]}");
@@ -580,10 +641,48 @@ bool FileManager::ensureConfigFile() const
 
 bool FileManager::ensureHistoryFile() const
 {
-    if (!LittleFS.exists(kHistoryPath))
+    bool hasSegments = false;
+    for (uint8_t slot = 0; slot < kHistorySegmentCount; ++slot)
     {
-        return writeFile(kHistoryPath, "timestamp_s,battery_index,voltage_v\n", false);
+        if (readHistorySegmentSequence(slot) > 0)
+        {
+            hasSegments = true;
+            break;
+        }
     }
+    if (hasSegments || (!LittleFS.exists(kOldHistoryPath) && !LittleFS.exists(kHistoryPath)))
+    {
+        return true;
+    }
+
+    String legacyRows;
+    const String paths[] = {kOldHistoryPath, kHistoryPath};
+    for (const String &path : paths)
+    {
+        File file = LittleFS.open(path, "r");
+        if (!file)
+        {
+            continue;
+        }
+        while (file.available())
+        {
+            String row = file.readStringUntil('\n');
+            row.trim();
+            if (row.indexOf(',') >= 0 && row.lastIndexOf(',') > row.indexOf(','))
+            {
+                legacyRows += row + "\n";
+            }
+        }
+        file.close();
+    }
+
+    if (!appendHistoryRows(legacyRows))
+    {
+        DeviceSerial.println("Could not migrate the existing voltage-history cache.");
+        return false;
+    }
+    LittleFS.remove(kOldHistoryPath);
+    LittleFS.remove(kHistoryPath);
     return true;
 }
 

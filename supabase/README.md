@@ -50,8 +50,8 @@ Each row is one timestamped snapshot. `voltage_1` through `voltage_7` correspond
 
 ## Operational notes
 
-- Serial diagnostics are restored from a 24-slot LittleFS ring at boot and each completed log message overwrites its ring slot on flash. This preserves the latest messages across resets; the serial monitor should still be used to capture full exception stack traces.
-- LittleFS keeps the most recent 20 voltage log intervals, replacing the oldest interval as new logs arrive. At the current 15-minute cadence this is about five hours of local history. Existing current/previous history files are not compacted just because the device boots; the rolling 20-log limit is applied when a new log is appended. Cloud outages longer than the rolling window can lose samples before upload; initial backfill can include older files until the next append advances the rolling window.
+- Serial diagnostics persist the latest 20 completed messages in a LittleFS ring across resets. There is no age-based expiry; each new message displaces the oldest once the ring is full. The serial monitor should still be used to capture full exception stack traces.
+- Local battery voltage history uses a 750 KiB (768,000-byte) LittleFS file-budget ring, including segment and CSV headers. The oldest history segment is overwritten as capacity is reached; there is no fixed history-interval limit. Current usage and capacity are shown in the Maintenance drawer. Cloud outages longer than the retained local history can still lose samples before upload.
 - Supabase retains snapshot rows for 30 days. A database cron job prunes older rows every 15 minutes; the ingestion function also excludes out-of-window snapshots from backfill. Earlier per-battery sample/status tables remain for legacy records, but new firmware writes snapshots.
 - Selected battery is reported in each snapshot as an observation. It is not a remote desired state, and external applications cannot command the charger.
 - Use Supabase Auth for client reads. Do not grant public/anonymous access to telemetry tables. Device upload credentials authenticate ingestion only and do not authorize client reads.

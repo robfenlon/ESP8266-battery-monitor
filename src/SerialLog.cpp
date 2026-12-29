@@ -56,6 +56,7 @@ void SerialLog::attachPersistentStorage()
         persistEntry(entry);
     }
 
+    persistentSequence_ = findLatestPersistentSequence();
     restorePersistentEntries(persistentSequence_);
     persistentStorageReady_ = true;
 }
@@ -133,7 +134,6 @@ void SerialLog::commitPendingMessage()
     entry.timestamp = pendingTimestamp_;
     memcpy(entry.message, pendingMessage_, pendingLength_ + 1);
     pendingLength_ = 0;
-    removeExpiredEntries(millis());
     appendEntryToMemory(entry);
     const bool persist = persistentStorageReady_;
     interrupts();
@@ -164,7 +164,7 @@ void SerialLog::persistEntry(const Entry &entry)
 {
     const uint32_t sequence = ++persistentSequence_;
     char path[24];
-    getPersistentSlotPath(static_cast<uint8_t>(sequence % kMaxEntries), path, sizeof(path));
+    getPersistentSlotPath(static_cast<uint8_t>(sequence % kPersistentSlotCount), path, sizeof(path));
 
     File file = LittleFS.open(path, "w");
     if (!file)
@@ -209,33 +209,19 @@ bool SerialLog::readPersistentSlot(uint8_t slot, uint32_t &sequence, Entry &entr
 
     sequence = static_cast<uint32_t>(row.substring(0, firstComma).toInt());
     entry.timestamp = static_cast<uint32_t>(row.substring(firstComma + 1, secondComma).toInt());
+    entry.uptimeMs = static_cast<uint32_t>(row.substring(secondComma + 1, thirdComma).toInt());
     const String message = row.substring(thirdComma + 1);
     const size_t messageLength = min(message.length(), kMaxMessageLength - 1);
     memcpy(entry.message, message.c_str(), messageLength);
     entry.message[messageLength] = '\0';
 
-    const uint32_t nowMs = millis();
-    const time_t now = time(nullptr);
-    if (entry.timestamp > 0 && now >= static_cast<time_t>(entry.timestamp))
-    {
-        const uint32_t maxAgeMs = static_cast<uint32_t>(kRetentionMs + 1U);
-        const time_t ageSeconds = now - static_cast<time_t>(entry.timestamp);
-        const uint32_t ageMs = ageSeconds > static_cast<time_t>(maxAgeMs / 1000U)
-                                   ? maxAgeMs
-                                   : static_cast<uint32_t>(ageSeconds) * 1000U;
-        entry.uptimeMs = nowMs - ageMs;
-    }
-    else
-    {
-        entry.uptimeMs = nowMs;
-    }
     return sequence > 0;
 }
 
 uint32_t SerialLog::findLatestPersistentSequence() const
 {
     uint32_t latestSequence = 0;
-    for (uint8_t slot = 0; slot < kMaxEntries; ++slot)
+    for (uint8_t slot = 0; slot < kPersistentSlotCount; ++slot)
     {
         uint32_t sequence = 0;
         Entry entry;
@@ -261,26 +247,22 @@ void SerialLog::restorePersistentEntries(uint32_t latestSequence)
     {
         uint32_t sequence = 0;
         Entry entry;
-        const uint8_t slot = static_cast<uint8_t>(expected % kMaxEntries);
+        const uint8_t slot = static_cast<uint8_t>(expected % kPersistentSlotCount);
         if (readPersistentSlot(slot, sequence, entry) && sequence == expected)
         {
             appendEntryToMemory(entry);
         }
     }
-    removeExpiredEntries(millis());
-}
-
-void SerialLog::removeExpiredEntries(uint32_t nowMs)
-{
-    while (entryCount_ > 0)
+    for (uint8_t slot = 0; slot < kPersistentSlotCount; ++slot)
     {
-        const Entry &entry = entries_[oldestEntry_];
-        if (static_cast<uint32_t>(nowMs - entry.uptimeMs) <= kRetentionMs)
+        uint32_t sequence = 0;
+        Entry entry;
+        if (readPersistentSlot(slot, sequence, entry) && sequence < firstSequence)
         {
-            break;
+            char path[24];
+            getPersistentSlotPath(slot, path, sizeof(path));
+            LittleFS.remove(path);
         }
-        oldestEntry_ = (oldestEntry_ + 1) % kMaxEntries;
-        --entryCount_;
     }
 }
 
@@ -294,9 +276,8 @@ void SerialLog::writeRecentJson(Print &output) const
     count = entryCount_;
     interrupts();
 
-    const uint32_t nowMs = millis();
     const time_t now = time(nullptr);
-    output.print("{\"retentionMinutes\":60,\"maxEntries\":");
+    output.print("{\"maxEntries\":");
     output.print(kMaxEntries);
     output.print(",\"logs\":[");
 
@@ -307,10 +288,6 @@ void SerialLog::writeRecentJson(Print &output) const
         snapshot = entries_[(firstIndex + i) % kMaxEntries];
         interrupts();
 
-        if (static_cast<uint32_t>(nowMs - snapshot.uptimeMs) > kRetentionMs)
-        {
-            continue;
-        }
         if (!first)
         {
             output.print(',');

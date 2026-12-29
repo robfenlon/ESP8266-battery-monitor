@@ -5,8 +5,8 @@
 class SerialLog : public Print
 {
 public:
-    static constexpr uint32_t kRetentionMs = 60UL * 60UL * 1000UL;
-    static constexpr size_t kMaxEntries = 24;
+    static constexpr size_t kMaxEntries = 20;
+    static constexpr size_t kPersistentSlotCount = 24; // Existing on-device slot layout.
     static constexpr size_t kMaxMessageLength = 128;
 
     SerialLog();
@@ -41,7 +41,6 @@ private:
     bool readPersistentSlot(uint8_t slot, uint32_t &sequence, Entry &entry) const;
     uint32_t findLatestPersistentSequence() const;
     void restorePersistentEntries(uint32_t latestSequence);
-    void removeExpiredEntries(uint32_t nowMs);
 };
 
 extern SerialLog DeviceSerial;

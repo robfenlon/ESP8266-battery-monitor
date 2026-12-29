@@ -34,7 +34,7 @@ export interface VoltageHistory {
 }
 
 export interface DeviceLogEntry {
-  /** Milliseconds since device boot. */
+  /** Milliseconds since the boot when this message was emitted; persisted entries may be from an earlier boot. */
   uptimeMs: number;
   /** Unix epoch seconds, or null if the device clock was not set. */
   timestamp: number | null;
@@ -42,10 +42,14 @@ export interface DeviceLogEntry {
 }
 
 export interface DeviceLogs {
-  retentionMinutes: number;
   maxEntries: number;
   logs: DeviceLogEntry[];
   clockSet: boolean;
+}
+
+export interface HistoryStorageUsage {
+  usedBytes: number;
+  capacityBytes: number;
 }
 
 export const errorMessage = (error: unknown) =>
@@ -71,6 +75,14 @@ export const fetchDeviceLogs = async (): Promise<DeviceLogs> => {
   const response = await fetch('/deviceLogs');
   if (!response.ok) {
     throw new Error(`Failed to fetch device logs: ${response.status} ${response.statusText}`);
+  }
+  return response.json();
+};
+
+export const fetchHistoryStorageUsage = async (): Promise<HistoryStorageUsage> => {
+  const response = await fetch('/historyStorage');
+  if (!response.ok) {
+    throw new Error(`Failed to fetch battery-history storage usage: ${response.status} ${response.statusText}`);
   }
   return response.json();
 };

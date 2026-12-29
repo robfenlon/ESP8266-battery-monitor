@@ -297,6 +297,13 @@ void WebServer::begin()
                    DeviceSerial.writeRecentJson(*response);
                    request->send(response); });
 
+    server_.on("/historyStorage", HTTP_GET, [this](AsyncWebServerRequest *request)
+               {
+                   const FileManager::HistoryStorageUsage usage = fileManager_.historyStorageUsage();
+                   String json = "{\"usedBytes\":" + String(usage.usedBytes) +
+                                 ",\"capacityBytes\":" + String(usage.capacityBytes) + "}";
+                   request->send(200, "application/json", json); });
+
     server_.on("/update", HTTP_POST,
                [this](AsyncWebServerRequest *request)
                {
