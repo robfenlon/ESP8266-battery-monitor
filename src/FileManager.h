@@ -8,14 +8,12 @@ class FileManager
 {
 public:
     static constexpr const char *kConfigPath = "/config.txt";
-    static constexpr const char *kHistoryPath = "/battery_voltage_history.csv";
-    static constexpr const char *kOldHistoryPath = "/battery_voltage_history.1.csv";
-    static constexpr const char *kHistoryTempPath = "/battery_voltage_history.tmp";
     static constexpr const char *kBatteryConfigPath = "/battery_config.json";
 
     static constexpr uint32_t kHistoryCapacityBytes = 750UL * 1024UL;
     static constexpr uint8_t kHistorySegmentCount = 24;
     static constexpr uint32_t kHistorySegmentCapacityBytes = kHistoryCapacityBytes / kHistorySegmentCount;
+    static constexpr uint8_t kHistoryRecordBytes = 18;
 
     struct HistoryStorageUsage
     {
@@ -59,19 +57,23 @@ public:
     void listRoot() const;
 
 private:
+    struct HistorySegment
+    {
+        uint8_t slot;
+        uint32_t sequence;
+    };
+
     bool initialized_;
 
     bool writeFile(const String &path, const String &content, bool append = false) const;
     String readFile(const String &path) const;
-    bool recoverHistoryTempFile() const;
-    bool appendHistoryRows(const String &rows) const;
-    bool appendHistoryRow(const String &row) const;
-    uint32_t readHistorySegmentSequence(uint8_t slot) const;
-    size_t getOrderedHistorySegments(uint8_t *slots, size_t capacity) const;
+    bool appendHistorySnapshot(const BatteryLog &log) const;
+    bool readHistorySegmentInfo(uint8_t slot, HistorySegment &segment) const;
+    size_t getOrderedHistorySegments(HistorySegment *segments, size_t capacity) const;
     void getHistorySegmentPath(uint8_t slot, char *path, size_t pathSize) const;
     bool ensureConfigFile() const;
-    bool ensureHistoryFile() const;
-    void appendVoltageHistoryJson(Print &output, const String &path, uint8_t batteryIndex, bool &firstSample) const;
+    void appendVoltageHistoryJson(Print &output, const HistorySegment &segment,
+                                  uint8_t batteryIndex, bool &firstSample) const;
     bool ensureBatteryConfigFile() const;
     String trim(const String &value) const;
     uint32_t currentTimestampSeconds() const;
