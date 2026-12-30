@@ -2,6 +2,7 @@
 #define FILE_MANAGER_H
 
 #include <Arduino.h>
+#include <FS.h>
 #include "HardwareConfig.h"
 
 class FileManager
@@ -36,6 +37,36 @@ public:
         bool activelyCharging;
     };
 
+    struct HistorySegment
+    {
+        uint8_t slot;
+        uint32_t sequence;
+    };
+
+    // State of one chunked voltage-history JSON response, kept between send callbacks so
+    // that only the bytes for the current TCP send buffer are held in RAM.
+    struct VoltageHistoryJsonCursor
+    {
+        enum class Stage : uint8_t
+        {
+            Prefix,
+            Samples,
+            Done
+        };
+
+        uint8_t batteryIndex; // 1-based, matching the public device API.
+        uint32_t since;       // Unix epoch seconds; 0 returns all retained samples.
+        HistorySegment segments[kHistorySegmentCount];
+        uint8_t segmentCount;
+        uint8_t segmentPosition;
+        uint32_t offset; // Next record's byte offset in the current segment; 0 until it is opened.
+        Stage stage;
+        bool firstSample;
+        char pending[80]; // JSON text that did not fit in the previous send buffer.
+        uint8_t pendingLength;
+        uint8_t pendingOffset;
+    };
+
     FileManager();
 
     bool begin();
@@ -47,7 +78,9 @@ public:
                                  uint8_t &activelyChargingBatteryIndex) const;
     size_t readVoltageHistoryAfter(uint32_t timestamp, uint8_t batteryIndex,
                                    VoltageHistorySample *samples, size_t capacity) const;
-    void writeVoltageHistoryJson(Print &output, uint8_t batteryIndex) const;
+    void beginVoltageHistoryJson(VoltageHistoryJsonCursor &cursor, uint8_t batteryIndex, uint32_t since) const;
+    // Fills up to capacity bytes; returns 0 only once the whole JSON document has been produced.
+    size_t readVoltageHistoryJson(VoltageHistoryJsonCursor &cursor, uint8_t *buffer, size_t capacity) const;
     bool saveConfig(const String &key, const String &value);
     String readConfig(const String &key) const;
     bool saveBatteryConfigJson(const String &json);
@@ -57,12 +90,6 @@ public:
     void listRoot() const;
 
 private:
-    struct HistorySegment
-    {
-        uint8_t slot;
-        uint32_t sequence;
-    };
-
     bool initialized_;
 
     bool writeFile(const String &path, const String &content, bool append = false) const;
@@ -72,8 +99,8 @@ private:
     size_t getOrderedHistorySegments(HistorySegment *segments, size_t capacity) const;
     void getHistorySegmentPath(uint8_t slot, char *path, size_t pathSize) const;
     bool ensureConfigFile() const;
-    void appendVoltageHistoryJson(Print &output, const HistorySegment &segment,
-                                  uint8_t batteryIndex, bool &firstSample) const;
+    bool readNextVoltageHistorySample(VoltageHistoryJsonCursor &cursor, File &file, uint32_t &fileSize,
+                                      uint32_t &timestamp, uint16_t &millivolts, bool &activelyCharging) const;
     bool ensureBatteryConfigFile() const;
     String trim(const String &value) const;
     uint32_t currentTimestampSeconds() const;

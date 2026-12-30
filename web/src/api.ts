@@ -65,8 +65,15 @@ export const fetchDeviceData = async (): Promise<DeviceData> => {
   return response.json();
 };
 
-export const fetchVoltageHistory = async (index: number): Promise<VoltageHistory> => {
-  const response = await fetch(`/batteryVoltageHistory?index=${index}`);
+/** `since` (Unix epoch seconds) limits the response to samples recorded at or after that time. */
+export const fetchVoltageHistory = async (
+  index: number,
+  since?: number,
+  signal?: AbortSignal,
+): Promise<VoltageHistory> => {
+  const query = new URLSearchParams({ index: String(index) });
+  if (since !== undefined) query.set('since', String(since));
+  const response = await fetch(`/batteryVoltageHistory?${query}`, { signal });
   if (!response.ok) {
     throw new Error(`Failed to fetch voltage history: ${response.status} ${response.statusText}`);
   }

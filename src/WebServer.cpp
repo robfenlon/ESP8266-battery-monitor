@@ -8,6 +8,7 @@
 #include <Update.h>
 #endif
 #include "secrets.h"
+#include <memory>
 #include <time.h>
 #include "RelayController.h"
 #include "FileManager.h"
@@ -36,6 +37,29 @@ size_t getMaximumUpdateSize()
 
 constexpr time_t kEarliestValidTime = 1704067200; // 2024-01-01
 constexpr uint32_t kNtpRetryIntervalMs = 60UL * 1000UL;
+
+bool parseUnixSeconds(const String &value, uint32_t &seconds)
+{
+    if (value.isEmpty() || value.length() > 10)
+    {
+        return false;
+    }
+    uint64_t parsed = 0;
+    for (size_t i = 0; i < value.length(); ++i)
+    {
+        if (value[i] < '0' || value[i] > '9')
+        {
+            return false;
+        }
+        parsed = parsed * 10 + static_cast<uint64_t>(value[i] - '0');
+    }
+    if (parsed > UINT32_MAX)
+    {
+        return false;
+    }
+    seconds = static_cast<uint32_t>(parsed);
+    return true;
+}
 }
 
 WebServer::WebServer(RelayController &relayController, Battery *batteries, FileManager &fileManager)
@@ -287,9 +311,21 @@ void WebServer::begin()
                        return;
                    }
 
-                   AsyncResponseStream *response = request->beginResponseStream("application/json");
-                   fileManager_.writeVoltageHistoryJson(*response, batteryIndex);
-                   request->send(response); });
+                   uint32_t since = 0;
+                   const AsyncWebParameter *sinceParam = request->getParam("since");
+                   if (sinceParam != nullptr && !parseUnixSeconds(sinceParam->value(), since))
+                   {
+                       request->send(400, "text/plain", "Invalid since timestamp.");
+                       return;
+                   }
+
+                   // Chunked, so RAM use stays bounded by the TCP send buffer however long the history is.
+                   auto cursor = std::make_shared<FileManager::VoltageHistoryJsonCursor>();
+                   fileManager_.beginVoltageHistoryJson(*cursor, static_cast<uint8_t>(batteryIndex), since);
+                   request->send(request->beginChunkedResponse(
+                       "application/json",
+                       [this, cursor](uint8_t *buffer, size_t maxLen, size_t) -> size_t
+                       { return fileManager_.readVoltageHistoryJson(*cursor, buffer, maxLen); })); });
 
     server_.on("/deviceLogs", HTTP_GET, [](AsyncWebServerRequest *request)
                {

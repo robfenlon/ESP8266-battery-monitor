@@ -1,6 +1,7 @@
 #include "FileManager.h"
 #include "SerialLog.h"
 #include <LittleFS.h>
+#include <algorithm>
 #if defined(ESP8266)
 #include <flash_hal.h>
 #endif
@@ -136,6 +137,39 @@ bool decodeHistoryRecord(const uint8_t record[FileManager::kHistoryRecordBytes],
     }
     activelyChargingBatteryIndex = static_cast<uint8_t>(readPackedBits(packed, 105, 3));
     return timestamp > 0;
+}
+
+uint32_t readHistoryTimestamp(const uint8_t *bytes)
+{
+    return static_cast<uint32_t>(bytes[0]) |
+           (static_cast<uint32_t>(bytes[1]) << 8) |
+           (static_cast<uint32_t>(bytes[2]) << 16) |
+           (static_cast<uint32_t>(bytes[3]) << 24);
+}
+
+// Decodes only the requested battery, which is cheaper than decodeHistoryRecord.
+bool decodeHistorySample(const uint8_t record[FileManager::kHistoryRecordBytes], uint8_t batteryIndex,
+                         uint32_t &timestamp, uint16_t &millivolts, bool &activelyCharging)
+{
+    timestamp = readHistoryTimestamp(record);
+    const uint8_t *packed = record + 4;
+    millivolts = static_cast<uint16_t>(readPackedBits(packed, static_cast<uint16_t>(batteryIndex - 1) * 15, 15));
+    activelyCharging = readPackedBits(packed, 105, 3) == batteryIndex;
+    return timestamp > 0 && millivolts > 0;
+}
+
+// Lets a ranged request skip a whole segment whose newest record is older than the range.
+bool newestHistoryRecordIsAtOrAfter(File &file, uint32_t fileSize, uint32_t since)
+{
+    if (fileSize < kBinaryHistoryHeaderBytes + FileManager::kHistoryRecordBytes)
+    {
+        return false;
+    }
+    const uint32_t recordCount = (fileSize - kBinaryHistoryHeaderBytes) / FileManager::kHistoryRecordBytes;
+    uint8_t timestamp[4];
+    return file.seek(kBinaryHistoryHeaderBytes + (recordCount - 1) * FileManager::kHistoryRecordBytes) &&
+           file.read(timestamp, sizeof(timestamp)) == sizeof(timestamp) &&
+           readHistoryTimestamp(timestamp) >= since;
 }
 
 }
@@ -473,69 +507,124 @@ size_t FileManager::readVoltageHistoryAfter(uint32_t timestamp, uint8_t batteryI
     return count;
 }
 
-void FileManager::writeVoltageHistoryJson(Print &output, uint8_t batteryIndex) const
+void FileManager::beginVoltageHistoryJson(VoltageHistoryJsonCursor &cursor, uint8_t batteryIndex, uint32_t since) const
 {
-    output.print("{\"batteryIndex\":");
-    output.print(batteryIndex);
-    output.print(",\"samples\":[");
-
-    bool firstSample = true;
-    if (isReady())
-    {
-        HistorySegment segments[kHistorySegmentCount];
-        const size_t segmentCount = getOrderedHistorySegments(segments, kHistorySegmentCount);
-        for (size_t segment = 0; segment < segmentCount; ++segment)
-        {
-            appendVoltageHistoryJson(output, segments[segment], batteryIndex, firstSample);
-        }
-    }
-
-    output.print("]}");
+    cursor.batteryIndex = batteryIndex;
+    cursor.since = since;
+    cursor.segmentCount = isReady()
+                              ? static_cast<uint8_t>(getOrderedHistorySegments(cursor.segments, kHistorySegmentCount))
+                              : 0;
+    cursor.segmentPosition = 0;
+    cursor.offset = 0;
+    cursor.stage = VoltageHistoryJsonCursor::Stage::Prefix;
+    cursor.firstSample = true;
+    cursor.pendingLength = 0;
+    cursor.pendingOffset = 0;
 }
 
-void FileManager::appendVoltageHistoryJson(Print &output, const HistorySegment &segment,
-                                           uint8_t batteryIndex, bool &firstSample) const
+size_t FileManager::readVoltageHistoryJson(VoltageHistoryJsonCursor &cursor, uint8_t *buffer, size_t capacity) const
 {
-    char path[40];
-    getHistorySegmentPath(segment.slot, path, sizeof(path));
-    File file = LittleFS.open(path, "r");
-    if (!file)
-    {
-        return;
-    }
+    using Stage = VoltageHistoryJsonCursor::Stage;
 
-    uint32_t sequence = 0;
-    if (!readBinaryHistoryHeader(file, sequence))
+    size_t written = 0;
+    File file; // Kept open for the rest of this call; reopened at cursor.offset next call.
+    uint32_t fileSize = 0;
+    while (written < capacity)
     {
-        file.close();
-        return;
-    }
-    uint8_t record[kHistoryRecordBytes];
-    while (file.available() >= kHistoryRecordBytes &&
-           file.read(record, sizeof(record)) == sizeof(record))
-    {
-        uint32_t timestamp = 0;
-        uint8_t activeBattery = 0;
-        float voltages[kBatteryCount];
-        if (!decodeHistoryRecord(record, timestamp, voltages, activeBattery) ||
-            isnan(voltages[batteryIndex - 1]))
+        if (cursor.pendingOffset < cursor.pendingLength)
         {
+            const size_t count = std::min(capacity - written,
+                                          static_cast<size_t>(cursor.pendingLength - cursor.pendingOffset));
+            memcpy(buffer + written, cursor.pending + cursor.pendingOffset, count);
+            written += count;
+            cursor.pendingOffset += count;
             continue;
         }
-        if (!firstSample)
+        if (cursor.stage == Stage::Done)
         {
-            output.print(',');
+            break;
         }
-        output.print("{\"timestamp\":");
-        output.print(timestamp);
-        output.print(",\"voltage\":");
-        output.print(voltages[batteryIndex - 1], 3);
-        output.print(",\"activelyCharging\":");
-        output.print(activeBattery == batteryIndex ? "true" : "false");
-        output.print('}');
-        firstSample = false;
+
+        int length = 0;
+        if (cursor.stage == Stage::Prefix)
+        {
+            length = snprintf(cursor.pending, sizeof(cursor.pending), "{\"batteryIndex\":%u,\"samples\":[",
+                              static_cast<unsigned>(cursor.batteryIndex));
+            cursor.stage = Stage::Samples;
+        }
+        else
+        {
+            uint32_t timestamp = 0;
+            uint16_t millivolts = 0;
+            bool activelyCharging = false;
+            if (readNextVoltageHistorySample(cursor, file, fileSize, timestamp, millivolts, activelyCharging))
+            {
+                length = snprintf(cursor.pending, sizeof(cursor.pending),
+                                  "%s{\"timestamp\":%lu,\"voltage\":%u.%03u,\"activelyCharging\":%s}",
+                                  cursor.firstSample ? "" : ",", static_cast<unsigned long>(timestamp),
+                                  static_cast<unsigned>(millivolts / 1000U), static_cast<unsigned>(millivolts % 1000U),
+                                  activelyCharging ? "true" : "false");
+                cursor.firstSample = false;
+            }
+            else
+            {
+                length = snprintf(cursor.pending, sizeof(cursor.pending), "]}");
+                cursor.stage = Stage::Done;
+            }
+        }
+        cursor.pendingLength = length > 0
+                                   ? static_cast<uint8_t>(std::min(length, static_cast<int>(sizeof(cursor.pending) - 1)))
+                                   : 0;
+        cursor.pendingOffset = 0;
     }
-    file.close();
+    return written;
+}
+
+bool FileManager::readNextVoltageHistorySample(VoltageHistoryJsonCursor &cursor, File &file, uint32_t &fileSize,
+                                               uint32_t &timestamp, uint16_t &millivolts, bool &activelyCharging) const
+{
+    while (cursor.segmentPosition < cursor.segmentCount)
+    {
+        if (!file)
+        {
+            const HistorySegment &segment = cursor.segments[cursor.segmentPosition];
+            char path[40];
+            getHistorySegmentPath(segment.slot, path, sizeof(path));
+            file = LittleFS.open(path, "r");
+            uint32_t sequence = 0;
+            // A changed sequence means the slot was evicted and reused after the response began.
+            bool usable = file && readBinaryHistoryHeader(file, sequence) && sequence == segment.sequence;
+            fileSize = usable ? static_cast<uint32_t>(file.size()) : 0;
+            if (usable && cursor.offset == 0)
+            {
+                cursor.offset = kBinaryHistoryHeaderBytes;
+                usable = cursor.since == 0 || newestHistoryRecordIsAtOrAfter(file, fileSize, cursor.since);
+            }
+            if (!usable || !file.seek(cursor.offset))
+            {
+                file.close();
+                ++cursor.segmentPosition;
+                cursor.offset = 0;
+                continue;
+            }
+        }
+
+        uint8_t record[kHistoryRecordBytes];
+        while (cursor.offset + kHistoryRecordBytes <= fileSize &&
+               file.read(record, sizeof(record)) == sizeof(record))
+        {
+            cursor.offset += kHistoryRecordBytes;
+            if (decodeHistorySample(record, cursor.batteryIndex, timestamp, millivolts, activelyCharging) &&
+                timestamp >= cursor.since)
+            {
+                return true;
+            }
+        }
+        file.close();
+        ++cursor.segmentPosition;
+        cursor.offset = 0;
+    }
+    return false;
 }
 
 bool FileManager::saveConfig(const String &key, const String &value)

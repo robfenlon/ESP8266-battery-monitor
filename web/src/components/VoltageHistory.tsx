@@ -171,6 +171,12 @@ const VoltageChart = ({ samples, range }: { samples: VoltageHistorySample[]; ran
   );
 };
 
+interface CachedHistory {
+  /** Earliest timestamp requested from the device; null when the whole history was requested. */
+  since: number | null;
+  samples: VoltageHistorySample[];
+}
+
 export const VoltageHistory = ({ batteryNames, initialBatteryIndex }: Props) => {
   const [batteryIndex, setBatteryIndex] = useState(initialBatteryIndex);
   const [range, setRange] = useState<Range>('day');
@@ -178,37 +184,42 @@ export const VoltageHistory = ({ batteryNames, initialBatteryIndex }: Props) => 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
-  const cache = useRef(new Map<number, VoltageHistorySample[]>());
+  const cache = useRef(new Map<number, CachedHistory>());
   const batteryName = batteryNames[batteryIndex - 1] ?? `Battery ${batteryIndex}`;
 
   useEffect(() => {
-    let cancelled = false;
+    const selectedRange = ranges.find((item) => item.value === range)!;
+    const since = selectedRange.durationMs === null
+      ? null
+      : Math.floor((Date.now() - selectedRange.durationMs) / 1000);
     const cached = cache.current.get(batteryIndex);
     setError(null);
-    if (cached) {
-      setSamples(cached);
+    if (cached && (cached.since === null || (since !== null && cached.since <= since))) {
+      setSamples(cached.samples);
       setLoading(false);
-      return () => { cancelled = true; };
+      return;
     }
 
-    setSamples([]);
+    // Aborting closes the connection, so the device stops streaming a response nobody needs.
+    const controller = new AbortController();
+    setSamples(cached?.samples ?? []);
     setLoading(true);
-    void fetchVoltageHistory(batteryIndex)
+    void fetchVoltageHistory(batteryIndex, since ?? undefined, controller.signal)
       .then((history) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         const ordered = [...history.samples].sort((a, b) => a.timestamp - b.timestamp);
-        cache.current.set(batteryIndex, ordered);
+        cache.current.set(batteryIndex, { since, samples: ordered });
         setSamples(ordered);
         setLoading(false);
       })
       .catch((cause: unknown) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         setError(errorMessage(cause));
         setLoading(false);
       });
 
-    return () => { cancelled = true; };
-  }, [batteryIndex, retry]);
+    return () => controller.abort();
+  }, [batteryIndex, range, retry]);
 
   const filteredCount = useMemo(() => {
     const selectedRange = ranges.find((item) => item.value === range)!;

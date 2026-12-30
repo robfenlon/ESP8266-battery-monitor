@@ -91,7 +91,7 @@ const sendText = (res, status, text) => {
   res.end(text);
 };
 
-const getMockVoltageHistory = (index) => {
+const getMockVoltageHistory = (index, since) => {
   const battery = mockBatteries[index - 1];
   if (battery.voltage === null || battery.voltage < 2) return { batteryIndex: index, samples: [] };
 
@@ -99,6 +99,7 @@ const getMockVoltageHistory = (index) => {
   const samples = [];
   for (let step = 30 * 24 * 4; step >= 0; step--) {
     const timestamp = now - step * 900;
+    if (timestamp < since) continue;
     const daysAgo = step / (24 * 4);
     const drift = Math.sin(step / 170) * 0.18 + Math.sin(step / 37) * 0.035;
     const slowDischarge = daysAgo * 0.003;
@@ -119,7 +120,12 @@ const routes = {
       sendText(res, 404, 'Battery index out of range.');
       return;
     }
-    sendJson(res, getMockVoltageHistory(index));
+    const sinceParam = params.get('since');
+    if (sinceParam !== null && (!/^\d{1,10}$/.test(sinceParam) || Number(sinceParam) > 0xFFFFFFFF)) {
+      sendText(res, 400, 'Invalid since timestamp.');
+      return;
+    }
+    sendJson(res, getMockVoltageHistory(index, Number(sinceParam ?? 0)));
   },
   'GET /historyStorage': (req, res) => sendJson(res, { usedBytes: 18240, capacityBytes: 750 * 1024 }),
   'GET /chargeBattery': (req, res) => sendText(res, 200, String(chargingBatteryIndex)),
